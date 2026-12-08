@@ -2,7 +2,8 @@
 /**
  * Help of the Drive's combined edit dialog — «Ordner bearbeiten» / «Dokument bearbeiten»
  * (ADR-048). A general part and a section per field (`name`, `display_name`, `key`, `profile`,
- * `mode`, and the ACL capture `subject`).
+ * `alt`, `caption` — the per-language image texts' `data-help-key` —, `mode`, and the ACL capture
+ * `subject`). The dialog shows labels only (backend-screen.md §5); its explanations are here.
  *
  * NOT attached to the dialog: the Drive opens its dialogs through the popup channel
  * (`data-fetch-get`), which has no help trigger — only a window (ADR-047) shows one. Until the
@@ -27,16 +28,24 @@
 
 <section data-help-field="key">
 <h3>Key</h3>
-<p>Nur für den Super-User, nur bei einem von Hand angelegten Bereich: eine feste Adresse (Kleinbuchstaben, Ziffern, Bindestrich, eindeutig), über die ein Navigationseintrag den Drive direkt in diesem Bereich öffnet. Leer = kein Key. Bereiche eines Moduls haben einen festen Key.</p>
+<p>Nur für den Super-User, nur bei einem von Hand angelegten Bereich: eine stabile Adresse (nur Kleinbuchstaben, Ziffern und Bindestrich, eindeutig), über die ein Modul oder ein Navigationseintrag den Drive direkt in diesem Bereich öffnet. Leer = kein Key. Bereiche eines Moduls haben einen festen Key (Modul-Adresse); er steht dann nur zur Ansicht da.</p>
 </section>
 
 <section data-help-field="profile">
 <h3>Bildprofil</h3>
-<p>Welche Bildgrössen beim Hochladen in diesen Ordner erstellt werden (z.B. für Slider, Galerie, Vorschaubild). Gilt auch für die Unterordner, solange sie kein eigenes Profil haben. «Geerbt / keines» nimmt das Profil des Ordners darüber, sonst das Profil «default» des Bereichs. Die Profile legt der Entwickler pro Bereich fest; das Feld erscheint nur, wenn es welche gibt. Ein geändertes Profil gilt nur für neue Uploads — schon vorhandene Bilder bleiben, wie sie sind.</p>
+<p>Welche Bildgrössen beim Hochladen in diesen Ordner erstellt werden (z.B. für Slider, Galerie, Vorschaubild). Gilt auch für die Unterordner, solange sie kein eigenes Profil haben. «Geerbt / keines» nimmt das Profil des Ordners darüber, sonst das Profil «default» des Bereichs (falls definiert), sonst nur die Standard-Grössen. Die Profile legt der Entwickler pro Bereich fest; das Feld erscheint nur, wenn es welche gibt. Ein geändertes Profil gilt nur für neue Uploads — schon vorhandene Bilder bleiben, wie sie sind.</p>
 </section>
 
 <h3>Bildtexte</h3>
-<p>Nur bei Bildern, je Sprache: <strong>Alt-Text</strong> beschreibt das Bild für Screenreader und Suchmaschinen, die <strong>Bildunterschrift</strong> steht auf der Website unter dem Bild, wo die Seite eine vorsieht. Leer = in dieser Sprache gilt der Text der Standardsprache.</p>
+<p>Nur bei Bildern, je Sprache ein Feld (Alt-Text DE, Alt-Text EN …). Leer = in dieser Sprache gilt der Text der Standardsprache.</p>
+<section data-help-field="alt">
+<h4>Alt-Text</h4>
+<p>Beschreibt das Bild für Screenreader (Barrierefreiheit) und Suchmaschinen (SEO).</p>
+</section>
+<section data-help-field="caption">
+<h4>Bildunterschrift</h4>
+<p>Steht auf der Website unter dem Bild, wo die Seite eine vorsieht.</p>
+</section>
 
 <section data-help-field="mode">
 <h3>Auslieferungs-Modus</h3>

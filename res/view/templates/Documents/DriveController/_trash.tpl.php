@@ -25,7 +25,6 @@ $extra = $items === [] ? '' : '<button type="button" class="be-btn be-btn--dange
         <?php if ($items === []): ?>
         <p class="be-list__empty">Der Papierkorb ist leer.</p>
         <?php else: ?>
-        <p class="be-form__hint">Gelöschte Dokumente bleiben erhalten (Aufbewahrung). Wiederherstellen legt sie zurück in den Ordner; endgültiges Löschen entfernt Datei + Eintrag unwiderruflich.</p>
         <div class="be-modal__rows">
             <?php foreach ($items as $it): ?>
             <div class="be-modal__row">

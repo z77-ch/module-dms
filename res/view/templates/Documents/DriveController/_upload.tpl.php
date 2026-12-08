@@ -30,7 +30,7 @@ ob_start();
     <div class="be-form__field" data-z77-field-wrapper>
         <label for="dms-upload-folder">Zielordner</label>
         <?php if ($folderOptions === []): ?>
-        <p class="be-form__hint">Es gibt noch keinen Ordner — bitte zuerst einen Ordner anlegen. Dokumente werden immer in einem Ordner abgelegt.</p>
+        <p class="be-form__hint">Es gibt noch keinen Ordner — bitte zuerst einen Ordner anlegen.</p>
         <?php else: ?>
         <select id="dms-upload-folder" name="folder_id" required>
             <?php foreach ($folderOptions as $opt): ?>
@@ -43,7 +43,7 @@ ob_start();
         <label class="be-switch">
             <input type="checkbox" class="be-switch__input" name="show_original" value="1">
             <span class="be-switch__track"><span class="be-switch__thumb"></span></span>
-            <span class="be-switch__label">Originalbild unverändert ausliefern (nur Thumbnail generieren)</span>
+            <span class="be-switch__label">Originalbild unverändert ausliefern</span>
         </label>
     </div>
 </div>

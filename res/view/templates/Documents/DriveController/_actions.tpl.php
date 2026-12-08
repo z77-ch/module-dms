@@ -52,12 +52,11 @@ $chunkAttr = !empty($chunk)
 $ic = fn(string $name) => '<svg class="be-icon" width="15" height="15" aria-hidden="true"><use href="#' . $name . '"/></svg>';
 ?>
 <div class="be-menu" role="menu" aria-label="Aktionen — «<?= e($name) ?>»">
-    <?php if ($isDriveRoot): ?>
-    <p class="be-menu__note">Der Drive ist die Wurzel: nicht verschiebbar, nicht löschbar, speichert selbst keine Dateien. Unterordner darunter sind die Bereiche.</p>
-    <?php else: ?>
+    <?php /* The Drive root has no switch and no move / delete — why is the list help's (backend-screen.md §5). */ ?>
+    <?php if (!$isDriveRoot): ?>
     <div class="be-menu__switch" role="none">
         <label class="be-switch be-switch--block">
-            <span class="be-switch__label">Aktiv <small>ausgeliefert / sichtbar</small></span>
+            <span class="be-switch__label">Aktiv</span>
             <input type="checkbox" class="be-switch__input" data-fetch-toggle="<?= e($drive . 'actions' . $q . '&op=active' . $ctx) ?>"<?= $isActive ? ' checked' : '' ?>>
             <span class="be-switch__track"><span class="be-switch__thumb"></span></span>
         </label>
@@ -67,9 +66,6 @@ $ic = fn(string $name) => '<svg class="be-icon" width="15" height="15" aria-hidd
     <?php if ($deliveryInfo !== null): ?>
     <p class="be-menu__note<?= $deliveryInfo[2] ? ' be-menu__note--warn' : '' ?>">
         <strong>Auslieferung: <?= e($deliveryInfo[0]) ?></strong> — <?= e($deliveryInfo[1]) ?>
-        <?php if ($delivery === 'public'): ?>
-        Gilt geerbt für alles darunter, solange kein Unterordner es enger setzt.
-        <?php endif; ?>
     </p>
     <?php endif; ?>
 

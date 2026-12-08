@@ -15,6 +15,11 @@
  * (still the first submit in document order → Enter saves). The ACL forms are separate forms
  * below the fields in the same body; HTML forms cannot nest.
  *
+ * Labels only (backend-screen.md §5, D7): what a field takes and why stands in the field sections
+ * of `edit.help` (`data-help-key="alt"` / `"caption"` for the per-language image texts). On the
+ * dialog stay the state lines (locked name, fixed key, «Effektiv aktuell», fixed mode, no rules),
+ * the sealed refusal and the public warning.
+ *
  * @var 'document'|'folder' $type
  * @var int     $id
  * @var string  $name
@@ -78,12 +83,9 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
 
                 <?php if ($type === 'folder' && $keyEditable): ?>
                 <div class="be-form__field" data-z77-field-wrapper>
-                    <label>Key <small>(stabile Adresse für Module / Nav-Einträge; leer = keiner)</small></label>
+                    <label>Key</label>
                     <input type="text" name="key" value="<?= e($key ?? '') ?>" autocomplete="off"
                            pattern="[a-z0-9][a-z0-9-]*" placeholder="z.B. financial">
-                    <p class="be-form__hint">
-                        Nur Kleinbuchstaben/Ziffern/Bindestrich, muss eindeutig sein.
-                    </p>
                 </div>
                 <?php elseif ($type === 'folder' && $key !== null): ?>
                 <p class="be-form__hint">
@@ -93,16 +95,13 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
 
                 <?php if ($type === 'folder' && ($profileOptions ?? []) !== []): ?>
                 <div class="be-form__field" data-z77-field-wrapper>
-                    <label>Bildprofil <small>(Bildgrössen für Uploads in diesem Ordner, vererbt an Unterordner)</small></label>
+                    <label>Bildprofil</label>
                     <select name="profile">
                         <option value="">Geerbt / keines<?= ($ownProfile ?? null) === null && ($effectiveProfile ?? null) !== null ? ' — effektiv: ' . e($effectiveProfile) : '' ?></option>
                         <?php foreach (($profileOptions ?? []) as $p): ?>
                         <option value="<?= e($p) ?>"<?= ($ownProfile ?? null) === $p ? ' selected' : '' ?>><?= e($p) ?></option>
                         <?php endforeach; ?>
                     </select>
-                    <p class="be-form__hint">
-                        Ohne Zuordnung greift das Profil «default» des Bereichs (falls definiert), sonst nur die Standard-Grössen.
-                    </p>
                 </div>
                 <?php endif; ?>
             </div>
@@ -110,16 +109,15 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
             <?php if ($type === 'document' && ($isImage ?? false) && ($languages ?? [])): ?>
             <hr class="be-form__divider">
             <p class="be-form__section">Bildtexte</p>
-            <p class="be-form__hint">Alt (Barrierefreiheit/SEO) &amp; Bildunterschrift, je Sprache</p>
             <div class="be-form__grid be-form__grid--single">
                 <?php foreach (($languages ?? []) as $lang): ?>
                 <div class="be-form__field" data-z77-field-wrapper>
-                    <label>Alt-Text <small>(<?= e(strtoupper($lang)) ?>)</small></label>
-                    <input type="text" name="alt_<?= e($lang) ?>" value="<?= e($altMap[$lang] ?? '') ?>" autocomplete="off">
+                    <label>Alt-Text <?= e(strtoupper($lang)) ?></label>
+                    <input type="text" name="alt_<?= e($lang) ?>" value="<?= e($altMap[$lang] ?? '') ?>" autocomplete="off" data-help-key="alt">
                 </div>
                 <div class="be-form__field" data-z77-field-wrapper>
-                    <label>Bildunterschrift <small>(<?= e(strtoupper($lang)) ?>)</small></label>
-                    <input type="text" name="caption_<?= e($lang) ?>" value="<?= e($captionMap[$lang] ?? '') ?>" autocomplete="off">
+                    <label>Bildunterschrift <?= e(strtoupper($lang)) ?></label>
+                    <input type="text" name="caption_<?= e($lang) ?>" value="<?= e($captionMap[$lang] ?? '') ?>" autocomplete="off" data-help-key="caption">
                 </div>
                 <?php endforeach; ?>
             </div>
