@@ -8,7 +8,6 @@
  */
 if ($doc === null): ?>
 <div class="be-modal__body"><p>Dokument nicht gefunden.</p></div>
-<?= $this->partial('partials/modalActions', ['submit' => '', 'cancel' => 'Schliessen', 'end' => true], 'Z77\\Shared') ?>
 <?php return; endif; ?>
 
 <form data-fetch-post="<?= e($removeUrl ?? $base . '/document/remove') ?>">

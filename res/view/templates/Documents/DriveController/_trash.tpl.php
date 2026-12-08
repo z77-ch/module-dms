@@ -5,8 +5,8 @@
  * ({@see DriveController::trashAction}), which applies the op and re-renders this panel
  * into the popup. Purge respects `retentionUntil`; restore needs the original folder.
  *
- * Action row (ADR-049 revision 2026-10-10, DMS-FORM-ACTIONS-001): «Papierkorb leeren …» and
- * «Schliessen» stand in ONE row under the header. Emptying acts on the whole COLLECTION, so it
+ * Action row (ADR-049 revision 2026-10-10, DMS-FORM-ACTIONS-001): «Papierkorb leeren …» stands in
+ * the row under the header; the dialog's × closes (no «Schliessen», addendum 2026-12-08). Emptying acts on the whole COLLECTION, so it
  * is the modal's action, not a row's; it opens the confirm step `_trashConfirmPurge` (a GET of
  * the same panel with `confirm=purge-all`) — irreversible, so never one click. Per-row
  * «Wiederherstellen» / «Endgültig löschen» stay row-bound (they act on that one document).
@@ -20,7 +20,7 @@ $extra = $items === [] ? '' : '<button type="button" class="be-btn be-btn--dange
 ?>
 <div class="dms-trash">
     <div class="be-modal__header"><h2 class="be-modal__title">Papierkorb</h2></div>
-    <?= $this->partial('partials/modalActions', ['submit' => '', 'cancel' => 'Schliessen', 'extra' => $extra], 'Z77\\Shared') ?>
+    <?= $this->partial('partials/modalActions', ['submit' => '', 'extra' => $extra], 'Z77\\Shared') ?>
     <div class="be-modal__body">
         <?php if ($items === []): ?>
         <p class="be-list__empty">Der Papierkorb ist leer.</p>

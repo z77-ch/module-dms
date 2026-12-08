@@ -15,7 +15,6 @@
  */
 ?>
 <div class="be-modal__header"><h2 class="be-modal__title"><?= $player !== null ? e($player['name']) : 'Abspielen' ?></h2></div>
-<?= $this->partial('partials/modalActions', ['submit' => '', 'cancel' => 'Schliessen'], 'Z77\\Shared') ?>
 <div class="be-modal__body">
 <?php if ($player === null): ?>
     <p>Dokument nicht gefunden.</p>

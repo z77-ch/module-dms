@@ -53,9 +53,8 @@ $fields = (string) ob_get_clean();
 <div class="be-modal__header">
     <h2 class="be-modal__title">Dateien hochladen</h2>
 </div>
-<?php // The fixed row (ADR-049): the upload itself has no submit — the component sends each
-      // file as it is chosen — so the row holds only the close. ?>
-<?= $this->partial('partials/modalActions', ['submit' => '', 'cancel' => 'Schliessen'], 'Z77\Shared') ?>
+<?php // No action row: the upload has no submit — the component sends each file as it is
+      // chosen — and the dialog's × closes (ADR-049 addendum 2026-12-08). ?>
 <div class="be-modal__body">
     <?php if ($targetDelivery === 'public'): ?>
     <?php // The consequence, stated before the file is chosen: inside a public partition

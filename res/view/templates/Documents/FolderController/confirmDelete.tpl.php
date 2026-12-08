@@ -9,7 +9,6 @@
  */
 if ($folder === null): ?>
 <div class="be-modal__body"><p>Ordner nicht gefunden.</p></div>
-<?= $this->partial('partials/modalActions', ['submit' => '', 'cancel' => 'Schliessen', 'end' => true], 'Z77\\Shared') ?>
 <?php return; endif; ?>
 
 <?php if ($blockReason !== null): ?>
@@ -17,7 +16,6 @@ if ($folder === null): ?>
 <div class="be-modal__body">
     <div class="be-modal__alert be-modal__alert--error"><?= e($blockReason) ?></div>
 </div>
-<?= $this->partial('partials/modalActions', ['submit' => '', 'cancel' => 'Schliessen', 'end' => true], 'Z77\\Shared') ?>
 <?php return; endif; ?>
 
 <form data-fetch-post="<?= e($removeUrl ?? $base . '/folder/remove') ?>">

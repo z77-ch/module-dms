@@ -2,8 +2,8 @@
 /**
  * The media picker (`Ui\MediaPickerTrait::pickAction()`, bauplan P1) — fetched, a WINDOW over the
  * form it was opened from (ADR-047, mask `dms-pick`, entity `media-field:<target>`: one picker
- * per field); without the script the same markup is a page. Action row first (ADR-049):
- * Schliessen only — a click on an image is the choice.
+ * per field); without the script the same markup is a page. No action row: a click on an image
+ * is the choice, the window's × closes (ADR-049 addendum 2026-12-08).
  *
  * Left the folder tree below the picker's root (readable folders only, RF-4), right the shown
  * folder: its delivery, the upload component (THE upload, `drop` shape — into THIS folder, through
@@ -66,9 +66,6 @@ $modeLabel = ['public' => 'öffentlich', 'protected' => 'geschützt', 'sealed' =
 $modeBadge = ['public' => 'badge--success', 'protected' => 'badge--muted', 'sealed' => 'badge--warning'];
 ?>
 <div class="dms-pick" id="<?= e($rootDomId) ?>"<?= $winAttr ?>>
-    <?php if ($window): ?>
-    <?= $this->partial('partials/modalActions', ['submit' => '', 'cancel' => 'Schliessen'], 'Z77\\Shared') ?>
-    <?php endif; ?>
     <div class="dms-pick__body<?= $singleFolder ? ' dms-pick__body--single' : '' ?>">
         <?php if (!$singleFolder): ?>
         <nav class="dms-pick__tree" aria-label="Ordner">
