@@ -39,6 +39,15 @@ class Folder implements TreeNode
      */
     public const DRIVE_KEY = 'drive';
 
+    /**
+     * The longest folder chain the tree may hold, the drive root included (DMS-DEPTH-001).
+     * `FolderService::add()` / `move()` refuse anything deeper, and every parent walk stops
+     * here and FAILS CLOSED beyond it: a chain that does not end within this many links (too
+     * deep, or a cycle) counts as sealed, inactive, outside and pathless. A walk that gave up
+     * silently would read a seal or an inactive folder above the cut as absent.
+     */
+    public const MAX_CHAIN = 50;
+
     public function __construct(array $data = [])
     {
         if ($data) {

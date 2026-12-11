@@ -685,7 +685,11 @@ trait DriveControllerTrait
                 return $this->fetchError('Invalid token');
             }
             $target = (int) ($body['folder_id'] ?? 0) ?: null;
-            $this->docService()->move($id, $target); // domain-gated: manage on doc + write on target
+            try {
+                $this->docService()->move($id, $target); // domain-gated: manage on doc + write on target + the seal (X1)
+            } catch (\InvalidArgumentException | NotFoundException | \RuntimeException $e) {
+                return $this->fetchError($e->getMessage());
+            }
             $this->messageService->pushFlash('success', 'Dokument verschoben');
             return $this->paneRefresh($target, $id); // follow the document into its new folder
         }

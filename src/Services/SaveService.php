@@ -531,7 +531,7 @@ final class SaveService
         $cur     = $folderId;
         $prev    = null;
         $profile = null;
-        $guard   = 50;
+        $guard   = \Z77\Module\Dms\Entities\Folder::MAX_CHAIN;
         while ($cur !== null && $guard-- > 0) {
             $folder = $index[$cur] ?? null;
             if ($folder === null) {

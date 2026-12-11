@@ -45,13 +45,29 @@ final class Principal
      */
     public function isSuperUser(): bool
     {
-        $hierarchy  = AuthRole::getRoleHierarchy();
-        $superLevel = $hierarchy[AuthRole::SUPER_USER] ?? PHP_INT_MAX;
-        $max        = 0;
-        foreach ($this->roles as $role) {
-            $max = max($max, $hierarchy[$role] ?? 0);
+        return $this->reaches(AuthRole::SUPER_USER);
+    }
+
+    /**
+     * ADMIN (80) or above. Not an ACL bypass: it only unlocks the one act the owner gave the
+     * admin level outright — taking a document or folder out of a sealed area (X1, owner
+     * 2026-12-11, {@see \Z77\Module\Dms\Services\DocumentService::assertMayLeaveSeal}).
+     */
+    public function isAdmin(): bool
+    {
+        return $this->reaches(AuthRole::ADMIN);
+    }
+
+    /** Whether one of the principal's roles stands at `$role`'s hierarchy level or above. */
+    private function reaches(string $role): bool
+    {
+        $hierarchy = AuthRole::getRoleHierarchy();
+        $need      = $hierarchy[$role] ?? PHP_INT_MAX;
+        $max       = 0;
+        foreach ($this->roles as $held) {
+            $max = max($max, $hierarchy[$held] ?? 0);
         }
-        return $max >= $superLevel;
+        return $max >= $need;
     }
 
     /** A real, logged-in user (owner/user-ACE checks only apply when true). */

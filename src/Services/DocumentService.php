@@ -173,7 +173,7 @@ final class DocumentService
     {
         $cur   = $folderId;
         $prev  = null;
-        $guard = 50;
+        $guard = Folder::MAX_CHAIN;
         while ($cur !== null && $guard-- > 0) {
             $folder = $index[$cur] ?? null;
             if ($folder === null) {
@@ -815,7 +815,7 @@ final class DocumentService
 
         $index   = $this->folderIndex();
         $current = $folder->getParentId() !== null ? ($index[$folder->getParentId()] ?? null) : null;
-        $guard   = 50;
+        $guard   = Folder::MAX_CHAIN;
         while ($current !== null && $guard-- > 0) {
             if ($current->getProfile() !== null) {
                 return $current->getProfile();
@@ -842,7 +842,7 @@ final class DocumentService
         if ($ancestorStartId !== null) {
             $index   = $this->folderIndex();
             $current = $index[$ancestorStartId] ?? null;
-            $guard   = 50;
+            $guard   = Folder::MAX_CHAIN;
             while ($current !== null && $guard-- > 0) {
                 $mode = $current->getDeliveryMode();
                 if ($mode === 'sealed') {
@@ -853,6 +853,11 @@ final class DocumentService
                 }
                 $pid     = $current->getParentId();
                 $current = $pid !== null ? ($index[$pid] ?? null) : null;
+            }
+            if ($current !== null) {
+                // The walk hit the chain limit (too deep, or a cycle): a seal above the cut
+                // would go unseen, so the answer is the closed one (DMS-DEPTH-001).
+                $sealed = true;
             }
         }
 
@@ -1088,9 +1093,11 @@ final class DocumentService
     /**
      * Move a document to another folder (metadata only, layout B). The target folder
      * must exist and the principal needs `write` on it (a manage-holder of a document
-     * must not push it into a folder they cannot write to — RF-4a hardening).
+     * must not push it into a folder they cannot write to — RF-4a hardening). Out of a sealed
+     * area only ADMIN / SUPER_USER ({@see assertMayLeaveSeal}).
      *
      * @throws NotFoundException on an unknown document or target folder
+     * @throws \RuntimeException when a non-admin would take it out of a sealed area
      */
     public function move(int $id, ?int $folderId): void
     {
@@ -1114,6 +1121,7 @@ final class DocumentService
             throw new \InvalidArgumentException('Dokumente können nicht direkt im Drive-Root liegen.');
         }
         $this->authz->require('folder', $folderId, 'write');
+        $this->assertMayLeaveSeal($doc->getDeliveryMode(), $doc->getFolderId(), $folderId);
 
         $this->invalidateMaterialized($doc); // at the OLD path — before the folder changes
         $from = $doc->getFolderId();
@@ -1268,6 +1276,26 @@ final class DocumentService
         if (($mode === 'protected' || $mode === 'public')
             && $this->resolveEffective(null, $ancestorStartId) === 'sealed') {
             throw new \InvalidArgumentException('Unter einem versiegelten Ordner kann kein offenerer Modus gesetzt werden.');
+        }
+    }
+
+    /**
+     * The seal on a move (X1, owner decision 2026-12-11): a resource whose effective mode is
+     * `sealed` where it stands and would no longer be `sealed` where it goes leaves the vault —
+     * only ADMIN and SUPER_USER may do that (also straight into a `public` folder); everyone
+     * else is refused, whatever their ACL right. A move within sealed ground, or into it, is
+     * unaffected. `$ownMode` travels with the resource; the start ids are where the ancestor
+     * walk begins (a document → its folder; a folder → its parent). Used by {@see move} and
+     * `FolderService::move()`.
+     *
+     * @throws \RuntimeException when a non-admin would take the resource out of a sealed area
+     */
+    public function assertMayLeaveSeal(?string $ownMode, ?int $fromStartId, ?int $toStartId): void
+    {
+        if ($this->resolveEffective($ownMode, $fromStartId) === 'sealed'
+            && $this->resolveEffective($ownMode, $toStartId) !== 'sealed'
+            && !$this->authz->isAdmin()) {
+            throw new \RuntimeException('Aus einem versiegelten Bereich können nur Administratoren verschieben.');
         }
     }
 
@@ -1912,18 +1940,20 @@ final class DocumentService
         }
         $index = $this->folderIndex();
         $cur   = $doc->getFolderId();
-        $guard = 50;
+        $guard = Folder::MAX_CHAIN;
         while ($cur !== null && $guard-- > 0) {
             $folder = $index[$cur] ?? null;
             if ($folder === null) {
-                break;
+                return true; // a dangling parent ends the chain (as ever; it has no public path, folderSlugPath)
             }
             if (!$folder->isActive()) {
                 return false;
             }
             $cur = $folder->getParentId();
         }
-        return true;
+        // Still inside the chain after the limit (too deep, or a cycle): an inactive folder
+        // above the cut would go unseen, so the chain counts as inactive (DMS-DEPTH-001).
+        return $cur === null;
     }
 
     /**
@@ -1946,14 +1976,14 @@ final class DocumentService
         $index = $this->folderIndex();
         $slugs = [];
         $cur   = $folderId;
-        $guard = 50;
+        $guard = Folder::MAX_CHAIN;
         while ($cur !== null && $guard-- > 0) {
             $folder = $index[$cur] ?? null;
             if ($folder === null) {
                 return ''; // dangling parent — corrupt chain
             }
             if ($folder->getParentId() === null) {
-                break; // the drive root — not a path segment (ADR-021 rule 2)
+                return implode('/', $slugs); // the drive root — not a path segment (ADR-021 rule 2)
             }
             if ($folder->getSlug() === '') {
                 return ''; // empty segment would corrupt the path (S5)
@@ -1961,7 +1991,7 @@ final class DocumentService
             array_unshift($slugs, $folder->getSlug());
             $cur = $folder->getParentId();
         }
-        return implode('/', $slugs);
+        return ''; // the chain limit without reaching the drive root: too deep or a cycle (DMS-DEPTH-001)
     }
 
     /** @return array<int, Folder> */
@@ -2075,14 +2105,14 @@ final class DocumentService
         }
         $slugs = [];
         $cur   = $folderId;
-        $guard = 50;
+        $guard = Folder::MAX_CHAIN;
         while ($cur !== null && $guard-- > 0) {
             $folder = $folders[$cur] ?? null;
             if ($folder === null) {
                 return '';
             }
             if ($folder['parentId'] === null) {
-                break; // drive root — not a path segment
+                return implode('/', $slugs); // drive root — not a path segment
             }
             if ($folder['slug'] === '') {
                 return '';
@@ -2091,7 +2121,7 @@ final class DocumentService
             $cur = $folder['parentId'];
         }
 
-        return implode('/', $slugs);
+        return ''; // the chain limit without reaching the drive root (DMS-DEPTH-001)
     }
 
 

@@ -43,9 +43,6 @@ final class AclService
     /** Right ladder — order matters; the int is the comparable level. */
     private const RIGHTS = ['none' => 0, 'read' => 1, 'write' => 2, 'manage' => 3];
 
-    /** Guard against a corrupt parent chain (cycle / dangling parentId). */
-    private const CHAIN_GUARD = 50;
-
     /** DataCache namespace for every entry this service owns. */
     private const CACHE_NS = 'AclService';
 
@@ -111,7 +108,10 @@ final class AclService
             return false;
         }
 
-        [$index, $chainIds] = $this->ancestry($doc->getFolderId());
+        [$index, $chainIds, $complete] = $this->ancestry($doc->getFolderId());
+        if (!$complete) {
+            return false; // a chain that does not reach its top hides what lies above the cut (DMS-DEPTH-001)
+        }
         foreach ($chainIds as $folderId) {
             if (!($index[$folderId]['active'] ?? false)) {
                 return false;
@@ -216,26 +216,31 @@ final class AclService
     /**
      * The tree-wide folder index plus the self+ancestor id chain for `$folderId`
      * (nearest first). The chain ends at a root folder (`parentId = null`) — the
-     * partition itself (ADR-020). Empty chain when `$folderId` is null.
+     * partition itself (ADR-020). Empty chain when `$folderId` is null. The third element says
+     * whether the walk ended by itself (the top, or a dangling parent): false when the chain
+     * limit cut it ({@see Folder::MAX_CHAIN}, too deep or a cycle) — the output gate then
+     * fails closed.
+     * A short chain only drops grants and ownership above the cut, the deny side.
      *
-     * @return array{0: array<int, array{parentId:?int,ownerId:?int,active:bool}>, 1: int[]}
+     * @return array{0: array<int, array{parentId:?int,ownerId:?int,active:bool}>, 1: int[], 2: bool}
      */
     private function ancestry(?int $folderId): array
     {
         if ($folderId === null) {
-            return [[], []];
+            return [[], [], true];
         }
 
         $index   = $this->folderIndex();
         $chain   = [];
         $current = $folderId;
-        $guard   = self::CHAIN_GUARD;
+        $guard   = Folder::MAX_CHAIN;
         while ($current !== null && isset($index[$current]) && $guard-- > 0) {
             $chain[] = $current;
             $current = $index[$current]['parentId'];
         }
 
-        return [$index, $chain];
+        // Incomplete only when the limit cut the walk: a dangling parent ends the chain as ever.
+        return [$index, $chain, $current === null || !isset($index[$current])];
     }
 
     /**

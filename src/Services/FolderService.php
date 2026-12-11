@@ -75,6 +75,7 @@ final class FolderService
         if (!$this->folders->find($parentId) instanceof Folder) {
             throw new \InvalidArgumentException('Ziel-Ordner nicht gefunden.');
         }
+        $this->assertDepth($parentId, 0);
 
         $folder = new Folder();
         $folder->setName($name);
@@ -144,6 +145,10 @@ final class FolderService
         if ($folder->getParentId() === $targetId) {
             return $folder; // it stands there already: no path changes, no copy goes, the slug stays
         }
+        $this->assertDepth($targetId, $this->subtreeHeight($id));
+        // X1 (owner 2026-12-11): out of a sealed area only ADMIN / SUPER_USER — the folder's
+        // whole subtree would leave the vault with it.
+        $this->documents->assertMayLeaveSeal($folder->getDeliveryMode(), $folder->getParentId(), $targetId);
 
         $this->documents->invalidateMaterializedFolder($id, pathGoesAway: true); // reparent → old descendant media paths, BEFORE the change
         $from = $folder->getParentId();
@@ -362,23 +367,101 @@ final class FolderService
         return $slug;
     }
 
-    /** Whether $maybeChild lies inside the subtree of $ancestor (walking parent links). */
+    /**
+     * Whether $maybeChild lies inside the subtree of $ancestor (walking parent links). A walk
+     * that does not reach the top within {@see Folder::MAX_CHAIN} links (too deep, or a cycle)
+     * answers yes — the move is refused rather than risk closing a cycle (DMS-DEPTH-001).
+     */
     private function isDescendant(int $maybeChild, int $ancestor): bool
     {
-        $cur   = $maybeChild;
-        $guard = 100;
-        while ($cur !== 0 && $guard-- > 0) {
-            $f = $this->folders->find($cur);
-            if (!$f instanceof Folder) {
-                return false;
+        $parentOf = $this->parentIndex();
+        $cur      = $maybeChild;
+        $guard    = Folder::MAX_CHAIN;
+        while ($cur !== null && $guard-- > 0) {
+            if (!array_key_exists($cur, $parentOf)) {
+                return false; // dangling — the walk ends outside any subtree
             }
-            $parent = $f->getParentId();
+            $parent = $parentOf[$cur];
             if ($parent === $ancestor) {
                 return true;
             }
-            $cur = $parent ?? 0;
+            $cur = $parent;
         }
-        return false;
+        return $cur !== null;
+    }
+
+    /**
+     * DMS-DEPTH-001: a folder placed under `$parentId`, carrying a subtree `$height` levels
+     * deep below itself, must keep every chain within {@see Folder::MAX_CHAIN} links (the drive
+     * root included). Every parent walk stops there and fails closed beyond, so a deeper tree
+     * would read as sealed, inactive and pathless. A parent whose own chain does not reach the
+     * top within the limit (or dangles) refuses too.
+     *
+     * @throws \InvalidArgumentException when the tree would grow too deep
+     */
+    private function assertDepth(int $parentId, int $height): void
+    {
+        $parentOf = $this->parentIndex();
+        $length   = 0;
+        $cur      = $parentId;
+        while ($cur !== null) {
+            if (!array_key_exists($cur, $parentOf) || ++$length > Folder::MAX_CHAIN) {
+                $length = PHP_INT_MAX; // dangling, too deep or a cycle
+                break;
+            }
+            $cur = $parentOf[$cur];
+        }
+        if ($length === PHP_INT_MAX || $length + 1 + $height > Folder::MAX_CHAIN) {
+            throw new \InvalidArgumentException(
+                'Die Ordner-Struktur würde zu tief (höchstens ' . (Folder::MAX_CHAIN - 1) . ' Ebenen unter dem Drive).'
+            );
+        }
+    }
+
+    /**
+     * How many folder levels lie below `$id` (0 = no subfolder), breadth first over the parent
+     * index; stops counting past {@see Folder::MAX_CHAIN} (enough to refuse any move).
+     */
+    private function subtreeHeight(int $id): int
+    {
+        $children = [];
+        foreach ($this->parentIndex() as $child => $parent) {
+            if ($parent !== null) {
+                $children[$parent][] = $child;
+            }
+        }
+        $height = 0;
+        $level  = [$id];
+        $seen   = [$id => true];
+        while ($height <= Folder::MAX_CHAIN) {
+            $next = [];
+            foreach ($level as $node) {
+                foreach ($children[$node] ?? [] as $child) {
+                    if (!isset($seen[$child])) {
+                        $seen[$child] = true;
+                        $next[]       = $child;
+                    }
+                }
+            }
+            if ($next === []) {
+                break;
+            }
+            $height++;
+            $level = $next;
+        }
+        return $height;
+    }
+
+    /** @return array<int, ?int> every folder's parent id, keyed by folder id */
+    private function parentIndex(): array
+    {
+        $parentOf = [];
+        foreach ($this->folders->findAll() as $folder) {
+            if ($folder->getId() !== null) {
+                $parentOf[(int) $folder->getId()] = $folder->getParentId();
+            }
+        }
+        return $parentOf;
     }
 
     private function treeService(): TreeService

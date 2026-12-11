@@ -74,4 +74,10 @@ final class Authz
     {
         return $this->current()->isSuperUser();
     }
+
+    /** No-throw check: whether the current principal is ADMIN or SUPER_USER ({@see Principal::isAdmin}). */
+    public function isAdmin(): bool
+    {
+        return $this->current()->isAdmin();
+    }
 }

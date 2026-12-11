@@ -340,7 +340,7 @@ final class ModuleDrive
     private function isWithin(?int $folderId): bool
     {
         $cur   = $folderId;
-        $guard = 50;
+        $guard = Folder::MAX_CHAIN;
         while ($cur !== null && $guard-- > 0) {
             if ($cur === $this->root->getId()) {
                 return true;

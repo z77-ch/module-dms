@@ -54,8 +54,13 @@ use Z77\Shared\Upload\UploadPolicy;
  * gets «not found», a super-user too: the bundle is a person's selection, and its existence is
  * none of anybody else's business. Rights on the DOCUMENTS are asked separately, every time.
  *
+ * **Inactive documents** (owner 2026-12-11): a member mount — any identity outside the backend
+ * realm — packs and receives only an active document on an active folder chain, the same as
+ * `/media` would hand out ({@see countsFor()}). The backend's ZIP is unchanged: the Drive shows
+ * and serves an inactive document to whoever holds `read`, so its ZIP does too.
+ *
  * **The gate per piece** ({@see serve()}): owner, expiry; then every document the range touches:
- * `read` for the session principal, not deleted, checksum and size as they were when counted. A
+ * `read` for the session principal (a member: active as well), not deleted, checksum and size as they were when counted. A
  * range starting at 0 and an answer of the whole check ALL documents, so a doomed download stops
  * on its first piece and not in its last gigabyte. A piece that only clips a header or reaches
  * the central directory counts as touching: those bytes carry the names
@@ -236,6 +241,7 @@ final class ZipBundleService
     {
         $config = DI::getConfigManager()->getArrayConfig('App/Config/dmsConfig', self::NAMESPACE);
         $authz  = Authz::create();
+        $documents = null; // DocumentService for a member's active gate, built on first need ({@see countsFor()})
 
         $addressHook = (string) $config->get('zipMailAddressHook', '');
         $gateHook    = (string) $config->get('zipDocumentGateHook', '');
@@ -252,7 +258,10 @@ final class ZipBundleService
                 $user = DI::getAuthService()->getCurrentUser();
                 return $user !== null ? self::ownerKey($user) : '';
             },
-            static fn (int $id): bool => $authz->allows('document', $id, 'read'),
+            static function (int $id) use ($authz, &$documents): bool {
+                return $authz->allows('document', $id, 'read')
+                    && self::countsFor(DI::getAuthService()->getCurrentUser(), $id, $documents);
+            },
             static function (int $id): ?Document {
                 $doc = DI::getUnifiedEntityManager()->getRepository(Document::class)->find($id);
                 return $doc instanceof Document && !$doc->isDeleted() ? $doc : null;
@@ -297,6 +306,28 @@ final class ZipBundleService
             maxPerPerson: (int) $config->get('zipMaxBundlesPerPerson', self::DEFAULT_MAX_PER_PERSON),
             maxBundles: (int) $config->get('zipMaxBundles', self::DEFAULT_MAX_BUNDLES),
         );
+    }
+
+    /**
+     * Whether a readable document counts for this identity's ZIP: always for a backend identity
+     * (unchanged, the Drive's own ZIP); for anyone else — a member mount — only when the
+     * document and every folder above it are active ({@see DocumentService::isActiveChain()},
+     * which fails closed on a broken or too deep chain). Asked after `read`, at opening, in a
+     * view and on every piece, so a document switched off later stops the member's download.
+     * `$documents` is built on first need and kept by the caller for the next call.
+     */
+    public static function countsFor(?AuthUser $user, int $documentId, ?DocumentService &$documents = null): bool
+    {
+        if ($user !== null && $user->isBackendRealm()) {
+            return true;
+        }
+        $doc = DI::getUnifiedEntityManager()->getRepository(Document::class)->find($documentId);
+        if (!$doc instanceof Document) {
+            return false;
+        }
+        $documents ??= DocumentService::create();
+
+        return $documents->isActiveChain($doc);
     }
 
     /**
@@ -430,7 +461,7 @@ final class ZipBundleService
     /** Who the mail says it is from: the mail account's name, else what the installation calls itself. */
     private static function mailSender(): string
     {
-        $name = trim((string) DI::getConfigManager()->getBaseConfig('config/mail', throwError: false)->get('fromName', ''));
+        $name = trim((string) \Z77\Shared\Mail\MailConfig::load()->get('fromName', ''));
 
         return $name !== '' ? $name : InstallationLabel::current();
     }
