@@ -7,6 +7,7 @@ use Z77\Module\Dms\Images\DocumentKind;
 use Z77\Module\Dms\Services\DocumentService;
 use Z77\Shared\Content\BlockRenderer;
 use Z77\Shared\Content\BlockSchemaValidator;
+use Z77\Shared\Security\LocalPath;
 
 /**
  * Base of the content blocks that show DMS images (`media-image`, `media-gallery`,
@@ -154,16 +155,17 @@ abstract class MediaBlockRenderer implements BlockRenderer
     }
 
     /**
-     * A link target: site-relative (not `//`), `#`, http(s), mailto — the gate of a
-     * `kind: url` field (BlockSchemaValidator), applied again at render. '' = no link.
+     * A link target: a LocalPath site path (not `//`, `/\` — CONTENT-LOCALPATH-001), `#`,
+     * http(s), mailto — the gate of a `kind: url` field (BlockSchemaValidator), applied again
+     * at render. '' = no link.
      */
     protected function safeHref(string $href): string
     {
         $href = trim($href);
-        if ($href === '' || str_starts_with($href, '//')) {
+        if ($href === '') {
             return '';
         }
-        if ($href[0] === '/' || $href[0] === '#' || preg_match('~^(https?://|mailto:)~i', $href) === 1) {
+        if (LocalPath::isLocal($href) || $href[0] === '#' || preg_match('~^(https?://|mailto:)~i', $href) === 1) {
             return $this->attr($href);
         }
 
