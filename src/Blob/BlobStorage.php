@@ -85,6 +85,16 @@ interface BlobStorage
     public function size(int $id, string $variant, string $ext): ?int;
 
     /**
+     * Remove ONE variant of a document; the original and the other variants stay. A no-op
+     * if it does not exist. Used when recomputed variants no longer include a name
+     * ({@see \Z77\Module\Dms\Services\SaveService::rebuildVariants}).
+     *
+     * @throws \InvalidArgumentException on an invalid id / variant / ext, and for {@see ORIGINAL}:
+     *                                   the original only goes with the whole document ({@see delete}).
+     */
+    public function deleteVariant(int $id, string $variant, string $ext): void;
+
+    /**
      * Remove **all** variants of a document (the whole per-id directory).
      * A no-op if nothing is stored for the id. Idempotent.
      */

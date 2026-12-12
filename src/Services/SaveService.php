@@ -45,7 +45,7 @@ final class SaveService
             new LocalBlobStorage(),
             DI::getUnifiedEntityManager(),
             ImageProfileRegistry::fromConfig(),
-            new GdImageProcessor(),
+            GdImageProcessor::fromConfig(),
             UploadTypes::fromConfig(),
         );
     }
@@ -387,6 +387,108 @@ final class SaveService
             ownerId: $req->ownerId,
             active: $req->active,
         ));
+    }
+
+    /** {@see rebuildVariants} outcomes. */
+    public const REBUILD_NOT_IMAGE   = 'not-image';   // no image original (a video's poster source is not stored)
+    public const REBUILD_NO_ORIGINAL = 'no-original'; // the original blob is missing or unreadable
+    public const REBUILD_SKIPPED     = 'skipped';     // GD could not decode it or it does not fit the memory limit
+    public const REBUILD_UNCHANGED   = 'unchanged';   // the stored variants are already what the rules produce
+    public const REBUILD_CHANGED     = 'changed';     // at least one variant differs, is new or is no longer produced
+
+    /**
+     * Recompute the image variants of an EXISTING document from its stored original, by the
+     * rules as they stand now: the folder's effective profile (as for a new upload), the
+     * installation quality, the variant's own `q`, progressive JPEG (DMS-VARIANT-QUALITY-001).
+     * The original, the document's identity, its address and its checksum stay untouched.
+     *
+     * Compared by bytes, so it is idempotent: a second pass finds every variant `unchanged`
+     * and writes nothing. With `$apply` false nothing is written at all (the trial run).
+     * When nothing can be generated (`skipped`), the stored variants stay as they are.
+     *
+     * `$beforeWrite` is called once, before the first byte changes and only when something
+     * does: the caller drops the static copies there, which afterwards could no longer be
+     * derived from the old variant names ({@see DocumentService::invalidateMaterialized}).
+     *
+     * @param (\Closure(Document): void)|null $beforeWrite
+     * @return array{status: string, before: array<string, int>, after: array<string, int>}
+     *         variant name => bytes, as stored before and as the rules produce
+     */
+    public function rebuildVariants(Document $doc, bool $apply, ?\Closure $beforeWrite = null): array
+    {
+        $id     = (int) $doc->getId();
+        $ext    = $doc->getExt();
+        $old    = $doc->getVariants();
+        $before = [];
+        foreach ($old as $name => $meta) {
+            $before[(string) $name] = (int) ($meta['bytes'] ?? 0);
+        }
+        $result = static fn (string $status, array $after = []): array => ['status' => $status, 'before' => $before, 'after' => $after];
+
+        $kind = \Z77\Module\Dms\Images\DocumentKind::tryFrom($doc->getKind());
+        if ($kind === null || !$kind->hasImageVariants()) {
+            return $result(self::REBUILD_NOT_IMAGE);
+        }
+        $bytes = $this->blob->get($id, BlobStorage::ORIGINAL, $ext);
+        if ($bytes === null) {
+            return $result(self::REBUILD_NO_ORIGINAL);
+        }
+
+        $req = new SaveRequest(
+            originalName: $doc->getOriginalName(),
+            mimeType: $doc->getMimeType(),
+            folderId: $doc->getFolderId(),
+            showOriginal: $doc->showOriginal(),
+        );
+        $generated = $this->imageProcessor->generate($bytes, $ext, $this->specsFor($req));
+        unset($bytes);
+        if ($generated === []) {
+            return $result(self::REBUILD_SKIPPED);
+        }
+
+        $after   = [];
+        $metas   = [];
+        $changed = [];
+        foreach ($generated as $name => $pv) {
+            $after[$name] = strlen($pv->bytes);
+            $metas[$name] = $pv->toMeta();
+            $oldExt       = is_array($old[$name] ?? null) && !empty($old[$name]['ext']) ? (string) $old[$name]['ext'] : $ext;
+            if (!isset($old[$name]) || $oldExt !== $pv->ext || $this->blob->get($id, $name, $oldExt) !== $pv->bytes) {
+                $changed[] = $name;
+            }
+        }
+        $orphans = array_diff(array_keys($old), array_keys($generated));
+        if ($changed === [] && $orphans === []) {
+            return $result(self::REBUILD_UNCHANGED, $after);
+        }
+        if (!$apply) {
+            return $result(self::REBUILD_CHANGED, $after);
+        }
+
+        if ($beforeWrite !== null) {
+            $beforeWrite($doc);
+        }
+        foreach ($changed as $name) {
+            $this->blob->put($id, $name, $generated[$name]->ext, $generated[$name]->bytes);
+        }
+        foreach ($orphans as $name) {
+            $oldExt = is_array($old[$name]) && !empty($old[$name]['ext']) ? (string) $old[$name]['ext'] : $ext;
+            $this->blob->deleteVariant($id, (string) $name, $oldExt);
+        }
+        // An unchanged variant keeps its stored row: its address token must not move while
+        // its bytes do not (a row from before the `sum` stamp carries the checksum token).
+        foreach ($metas as $name => $meta) {
+            if (!in_array($name, $changed, true)) {
+                $metas[$name] = $old[$name];
+            }
+        }
+        $doc->setVariants($metas);
+        $doc->setProfile($this->resolveProfile($req)?->name);
+        $doc->setUpdatedAt(gmdate('c'));
+        $this->em->persist($doc);
+        $this->em->flush();
+
+        return $result(self::REBUILD_CHANGED, $after);
     }
 
     /**

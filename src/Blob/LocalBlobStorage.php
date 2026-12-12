@@ -105,6 +105,17 @@ final class LocalBlobStorage implements BlobStorage
         return $size === false ? null : $size;
     }
 
+    public function deleteVariant(int $id, string $variant, string $ext): void
+    {
+        if ($variant === self::ORIGINAL) {
+            throw new \InvalidArgumentException('BlobStorage: the original is not removed as a variant.');
+        }
+        $file = $this->file($id, $variant, $ext);
+        if (is_file($file) && !unlink($file)) {
+            throw new \RuntimeException("BlobStorage: cannot remove blob '{$file}'.");
+        }
+    }
+
     public function delete(int $id): void
     {
         $dir = $this->dir($id);

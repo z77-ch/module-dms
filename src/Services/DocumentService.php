@@ -529,7 +529,11 @@ final class DocumentService
      * The single `/media` URL assembler — used by {@see publicUrl()} (entity path) AND the
      * cached {@see urlForPath()} (template path), so both produce byte-identical URLs. Returns
      * null for an unslugged document, a broken/empty folder-slug chain, or a missing variant.
-     * Appends the `?v=<checksum>` content-version token.
+     * Appends the `?v=` content-version token: for the original the document checksum, for a
+     * variant its own content stamp (`sum`, {@see \Z77\Module\Dms\Images\ProcessedVariant::toMeta}) —
+     * recomputed variants change their bytes while the original and its checksum stay
+     * (DMS-VARIANT-QUALITY-001). A variant stored before that stamp existed keeps the
+     * checksum token, so its address does not change until its bytes do.
      */
     private function buildPublicUrl(
         string $relPath,
@@ -548,7 +552,10 @@ final class DocumentService
         $ext  = $variant !== null ? self::variantExtFromMap($variant, $variants, $docExt) : $docExt;
         $file = $slug . ($variant !== null ? '.' . $variant : '') . '.' . $ext;
 
-        return '/media/' . $relPath . '/' . $file . '?v=' . substr($checksum, 0, 8);
+        $sum   = $variant !== null ? ($variants[$variant]['sum'] ?? null) : null;
+        $token = is_string($sum) && preg_match('/^[a-f0-9]{8}$/D', $sum) === 1 ? $sum : substr($checksum, 0, 8);
+
+        return '/media/' . $relPath . '/' . $file . '?v=' . $token;
     }
 
     /**

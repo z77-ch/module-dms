@@ -52,6 +52,13 @@ return [
     // are ignored ({@see \Z77\Module\Dms\Images\UploadTypes}). Empty = as before.
     'extraUploadTypes' => [],
 
+    // Quality of the computed image variants in the lossy formats (JPEG, WebP), an integer
+    // from 1 to 100 (DMS-VARIANT-QUALITY-001). The ONE installation-wide value; a single
+    // variant deviates with `'q' => N` in the project's `imageProfilesConfig.inc.php`. PNG and
+    // GIF are lossless and ignore it. It applies to new uploads; the variants of documents
+    // already stored follow with `php vendor/z77/module-dms/bin/dms-rebuild-variants.php`.
+    'imageVariantQuality' => 90,
+
     // Chunked upload (F3, a client project 2026-10-31): a file bigger than one request may be
     // (host cap — cyon 500 MB — and PHP's upload_max_filesize / post_max_size) goes up in
     // pieces of this size ({@see \Z77\Module\Dms\Services\ChunkedUploadService}). Clamped

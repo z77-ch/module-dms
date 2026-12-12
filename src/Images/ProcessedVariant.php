@@ -24,10 +24,21 @@ final class ProcessedVariant
      * but its poster derivatives are `jpg`); the delivery/URL/materialization paths read it
      * to locate the right blob instead of assuming the document extension.
      *
-     * @return array{w: int, h: int, bytes: int, ext: string}
+     * `sum` is the variant's own content stamp (first 8 hex of its SHA-256): the `?v=` token
+     * of the variant's public URL. The document checksum describes the ORIGINAL and stays the
+     * same when only the variants are recomputed (another quality, progressive), so it cannot
+     * tell a browser that these bytes changed (DMS-VARIANT-QUALITY-001).
+     *
+     * @return array{w: int, h: int, bytes: int, ext: string, sum: string}
      */
     public function toMeta(): array
     {
-        return ['w' => $this->width, 'h' => $this->height, 'bytes' => strlen($this->bytes), 'ext' => $this->ext];
+        return [
+            'w'     => $this->width,
+            'h'     => $this->height,
+            'bytes' => strlen($this->bytes),
+            'ext'   => $this->ext,
+            'sum'   => substr(hash('sha256', $this->bytes), 0, 8),
+        ];
     }
 }

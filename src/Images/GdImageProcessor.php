@@ -2,25 +2,65 @@
 
 namespace Z77\Module\Dms\Images;
 
+use Z77\Core\DI;
+
 /**
  * GD-backed {@see ImageProcessor} (OPEN-8). Chosen over Imagick because GD ships as a
  * PHP extension (no Composer dependency). Quality is pushed well past GD defaults to
- * narrow the visible gap to professional tools — `imagecopyresampled`, JPEG quality 90,
- * and a mild unsharp-mask after each downscale; the per-image `showOriginal` /
+ * narrow the visible gap to professional tools — `imagecopyresampled`, quality 90 unless
+ * the installation or the variant names another ({@see VariantSpec::$quality}), and a mild
+ * unsharp-mask after each downscale (a profile can switch it off); the per-image `showOriginal` /
  * per-profile `preserveOriginal` escape hatch (handled by the caller) covers the cases
  * where even that is not sharp enough.
  *
  * Downscale only: a spec wider than the source produces a variant at the source size,
  * never an upscaled (blurry) one. Source format is preserved (v1).
+ *
+ * A JPEG is written progressive: the same pixels, usually a few percent fewer bytes, and
+ * the browser paints a first full-size pass early instead of top to bottom.
  */
 final class GdImageProcessor implements ImageProcessor
 {
-    private const JPEG_QUALITY = 90;
-    private const WEBP_QUALITY = 90;
+    /** Quality of the lossy formats (JPEG, WebP) when neither installation nor variant names one. */
+    public const DEFAULT_QUALITY = 90;
+
     private const PNG_COMPRESSION = 6;
 
     /** Raster formats GD can round-trip; anything else yields no derivatives. */
     private const SUPPORTED = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+
+    /**
+     * @param int $defaultQuality the installation's quality for JPEG and WebP variants
+     *                            (`dmsConfig['imageVariantQuality']`); a variant's own `q` wins
+     *
+     * @throws \InvalidArgumentException when the quality is not an integer from 1 to 100
+     */
+    public function __construct(private int $defaultQuality = self::DEFAULT_QUALITY)
+    {
+        if (!VariantSpec::isQuality($defaultQuality)) {
+            throw new \InvalidArgumentException(
+                "GdImageProcessor: dmsConfig['imageVariantQuality'] must be an integer from 1 to 100, got {$defaultQuality}."
+            );
+        }
+    }
+
+    /**
+     * The processor with the installation's quality. A value that is no integer from 1 to 100
+     * throws: a typo must not silently encode every image at another quality.
+     */
+    public static function fromConfig(): self
+    {
+        $quality = DI::getConfigManager()
+            ->getArrayConfig('App/Config/dmsConfig', 'Z77\\Module\\Dms')
+            ->get('imageVariantQuality', self::DEFAULT_QUALITY);
+        if (!VariantSpec::isQuality($quality)) {
+            throw new \InvalidArgumentException(
+                "GdImageProcessor: dmsConfig['imageVariantQuality'] must be an integer from 1 to 100, got " . var_export($quality, true) . '.'
+            );
+        }
+
+        return new self($quality);
+    }
 
     public function generate(string $bytes, string $sourceExt, array $specs): array
     {
@@ -55,14 +95,14 @@ final class GdImageProcessor implements ImageProcessor
                 $this->preserveAlpha($dst, $ext);
                 imagecopyresampled($dst, $src, 0, 0, $cropX, $cropY, $destW, $destH, $cropW, $cropH);
 
-                // Sharpen only when the image was actually scaled down.
-                if ($destW < $cropW || $destH < $cropH) {
+                // Sharpen only when the image was actually scaled down, and the profile wants it.
+                if ($spec->sharpen && ($destW < $cropW || $destH < $cropH)) {
                     $this->unsharp($dst);
                 }
 
                 $out[$spec->name] = new ProcessedVariant(
                     name: $spec->name,
-                    bytes: $this->encode($dst, $ext),
+                    bytes: $this->encode($dst, $ext, $spec->quality ?? $this->defaultQuality),
                     width: $destW,
                     height: $destH,
                     ext: $ext,
@@ -194,14 +234,22 @@ final class GdImageProcessor implements ImageProcessor
         @imageconvolution($img, $kernel, 1.0, 0.0);
     }
 
-    private function encode(\GdImage $img, string $ext): string
+    /**
+     * `$quality` reaches the lossy encoders only; PNG and GIF are lossless. Interlacing is
+     * switched on for JPEG alone (= progressive): an interlaced PNG or GIF is larger.
+     */
+    private function encode(\GdImage $img, string $ext, int $quality): string
     {
+        if ($ext === 'jpg' || $ext === 'jpeg') {
+            imageinterlace($img, true);
+        }
+
         ob_start();
         match ($ext) {
             'png'  => imagepng($img, null, self::PNG_COMPRESSION),
-            'webp' => imagewebp($img, null, self::WEBP_QUALITY),
+            'webp' => imagewebp($img, null, $quality),
             'gif'  => imagegif($img),
-            default => imagejpeg($img, null, self::JPEG_QUALITY), // jpg / jpeg
+            default => imagejpeg($img, null, $quality), // jpg / jpeg
         };
 
         return (string) ob_get_clean();
