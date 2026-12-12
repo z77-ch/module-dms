@@ -62,17 +62,23 @@ final class ChunkedUploadService
     private const MANIFEST        = 'manifest.json';
     private const DATA            = 'data.bin';
 
-    /** Disk head-room kept free beyond the declared size before an upload may begin. */
+    /** Disk head-room kept free beyond the bytes still expected — at begin and before every chunk. */
     private const DISK_RESERVE = 64 * 1024 * 1024;
 
+    /** Open uploads one identity may hold at once (config: `maxOpenChunkedUploadsPerPerson`). */
+    public const DEFAULT_MAX_OPEN_PER_OWNER = 10;
+
     /**
-     * @param string   $baseDir      absolute directory holding one sub-directory per upload
-     * @param int      $chunkBytes   the chunk size the client must use (already clamped)
-     * @param int|null $maxBytes     total per file; null = no cap beyond the free disk space
-     * @param \Closure $requireWrite fn(int $folderId): void — throws unless the session principal may write
-     * @param \Closure $owner        fn(): string — stable key of the session identity, '' = nobody
-     * @param \Closure $store        fn(UploadedFile $file, int $folderId, bool $overwrite,
-     *                               bool $showOriginal, ?UploadedFile $poster): Document
+     * @param string        $baseDir         absolute directory holding one sub-directory per upload
+     * @param int           $chunkBytes      the chunk size the client must use (already clamped)
+     * @param int|null      $maxBytes        total per file; null = no cap beyond the free disk space
+     * @param \Closure      $requireWrite    fn(int $folderId): void — throws unless the session principal may write
+     * @param \Closure      $owner           fn(): string — stable key of the session identity, '' = nobody
+     * @param \Closure      $store           fn(UploadedFile $file, int $folderId, bool $overwrite,
+     *                                       bool $showOriginal, ?UploadedFile $poster): Document
+     * @param int           $maxOpenPerOwner open uploads per identity; begin refuses one more (429)
+     * @param \Closure|null $freeSpace       fn(string $dir): float|false — free bytes on the disk of
+     *                                       `$dir`; null = `disk_free_space()` (the harness simulates a full disk)
      */
     public function __construct(
         private string $baseDir,
@@ -82,6 +88,8 @@ final class ChunkedUploadService
         private \Closure $requireWrite,
         private \Closure $owner,
         private \Closure $store,
+        private int $maxOpenPerOwner = self::DEFAULT_MAX_OPEN_PER_OWNER,
+        private ?\Closure $freeSpace = null,
     ) {
         $this->baseDir = rtrim($baseDir, '/\\');
         if ($this->chunkBytes < 1) {
@@ -94,6 +102,7 @@ final class ChunkedUploadService
         $config = DI::getConfigManager()->getArrayConfig('App/Config/dmsConfig', 'Z77\\Module\\Dms');
         $chunk  = (int) ($config->get('chunkBytes', self::DEFAULT_CHUNK_BYTES) ?: self::DEFAULT_CHUNK_BYTES);
         $max    = $config->get('maxUploadBytes', null);
+        $open   = (int) $config->get('maxOpenChunkedUploadsPerPerson', self::DEFAULT_MAX_OPEN_PER_OWNER);
         $authz  = Authz::create();
 
         return new self(
@@ -116,6 +125,7 @@ final class ChunkedUploadService
 
                 return UploadService::create()->saveAssembled($file, $folderId, $showOriginal, $createdBy, $overwrite, $poster);
             },
+            $open > 0 ? $open : self::DEFAULT_MAX_OPEN_PER_OWNER,
         );
     }
 
@@ -184,10 +194,12 @@ final class ChunkedUploadService
         // an installation where nobody uploads any more.
         $this->cleanup(self::TTL_SECONDS);
 
-        $free = @disk_free_space($this->baseDir);
-        if (is_float($free) && $free < $size + self::DISK_RESERVE) {
-            throw new ChunkUploadException(t('dms.upload.noSpace'), 507);
+        // One person cannot pile up staging uploads (EXT-DMS-01, DMS-CHUNK-SPACE-001). Two
+        // begins racing may pass one over the cap; append's free-space floor bounds the disk.
+        if ($this->openUploadsOf(hash('sha256', $owner)) >= $this->maxOpenPerOwner) {
+            throw new ChunkUploadException(t('dms.upload.tooManyOpen', ['max' => $this->maxOpenPerOwner]), 429);
         }
+        $this->assertSpaceFor($size);
 
         $uploadId = bin2hex(random_bytes(16));
         $dir      = $this->baseDir . '/' . $uploadId;
@@ -258,6 +270,17 @@ final class ChunkedUploadService
             if ($got === false || !hash_equals($sha256, $got)) {
                 throw new ChunkUploadException(t('dms.upload.chunkDamaged'), 422, retry: true);
             }
+
+            // Free-space floor before every write (EXT-DMS-01): begin's check alone is no bound
+            // when several uploads fill the same disk at once. Still expected = the declared size
+            // minus the chunks already in, this one counted as still expected.
+            $remaining = (int) $m['size'];
+            foreach (array_map('intval', (array) $m['received']) as $done) {
+                if ($done !== $index) {
+                    $remaining -= $done < $chunks - 1 ? $chunkBytes : (int) $m['size'] - ($chunks - 1) * $chunkBytes;
+                }
+            }
+            $this->assertSpaceFor($remaining);
 
             $in  = @fopen($chunk->tmpPath, 'rb');
             $out = @fopen($dir . '/' . self::DATA, 'c+b');
@@ -463,6 +486,30 @@ final class ChunkedUploadService
             flock($h, LOCK_UN);
             fclose($h);
         }
+    }
+
+    /** 507 unless the disk holds `$bytes` plus the reserve; an unknown free space does not refuse. */
+    private function assertSpaceFor(int $bytes): void
+    {
+        $free = $this->freeSpace !== null ? ($this->freeSpace)($this->baseDir) : @disk_free_space($this->baseDir);
+        if (is_float($free) && $free < $bytes + self::DISK_RESERVE) {
+            throw new ChunkUploadException(t('dms.upload.noSpace'), 507);
+        }
+    }
+
+    /** Open uploads whose manifest names this owner hash. */
+    private function openUploadsOf(string $ownerHash): int
+    {
+        $count = 0;
+        foreach (scandir($this->baseDir) ?: [] as $entry) {
+            $manifest = $this->baseDir . '/' . $entry . '/' . self::MANIFEST;
+            if (preg_match(self::ID, $entry) === 1 && is_file($manifest)) {
+                $m      = json_decode((string) @file_get_contents($manifest), true);
+                $count += is_array($m) && hash_equals((string) ($m['owner'] ?? ''), $ownerHash) ? 1 : 0;
+            }
+        }
+
+        return $count;
     }
 
     private function ensureBaseDir(): void

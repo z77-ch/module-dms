@@ -4,9 +4,6 @@ namespace Z77\Module\Dms\App;
 use Z77\Core\Config\AuthRole;
 
 return [
-    // The Drive answers a `/media/…` path with its file for server-side readers (kernel LocalFiles, 2026-10-23: the mandator logos).
-    'localFileResolvers' => [\Z77\Module\Dms\Files\MediaFileResolver::class],
-
     // Content blocks that show DMS images by document id (media-picker bauplan P2; folded in
     // by BlockRegistry::assemble(), content.md). They live here, never in `shared`.
     'contentBlocks' => [
@@ -66,6 +63,11 @@ return [
     // free disk space (begin() refuses a file that would not fit). A single-request upload
     // stays bounded by the PHP transport cap regardless.
     'maxUploadBytes' => null,
+
+    // Open chunked uploads one person may hold at once (DMS-CHUNK-SPACE-001); begin refuses one
+    // more (429) until one finishes, is aborted or expires. Beside it, every chunk is refused
+    // (507) when the disk would keep less than a reserve after the bytes still expected.
+    'maxOpenChunkedUploadsPerPerson' => 10,
 
     // Chunked download (DMS-CHUNK-DL-001, a client project 2026-10-31): the host refuses an
     // answer above its body cap (cyon 500 MB → 413), so the Drive's «Download» of a

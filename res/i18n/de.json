@@ -43,6 +43,7 @@
     "dms.upload.tooLarge": "Datei zu gross (max. {$max}).",
     "dms.upload.noExtension": "Dateien ohne gültige Endung können nicht hochgeladen werden.",
     "dms.upload.noSpace": "Nicht genug Speicherplatz auf dem Server für diese Datei.",
+    "dms.upload.tooManyOpen": "Es laufen bereits {$max} Uploads. Ein weiterer ist möglich, sobald einer abgeschlossen oder abgebrochen ist.",
     "dms.upload.checksumMissing": "Prüfsumme des Teilstücks fehlt oder ist ungültig.",
     "dms.upload.chunkSize": "Teilstück hat die falsche Grösse.",
     "dms.upload.chunkDamaged": "Teilstück beschädigt angekommen — es wird erneut gesendet.",

@@ -47,6 +47,13 @@ final class DocumentService
     /** DataCache namespace for the media-url resolve indexes (see media-url-helper-bauplan). */
     private const CACHE_NS = 'DmsMediaUrl';
 
+    /**
+     * How long a browser or proxy may keep a PUBLIC `/media` answer — the PHP fallback and the
+     * static copy alike (DMS-PUBLIC-CACHE-001, ADR-017 amendment 2026-12-12): one day, no
+     * `immutable`, so taking a document off `public` reaches every cache within a day.
+     */
+    public const PUBLIC_CACHE_CONTROL = 'public, max-age=86400';
+
     public function __construct(
         private DocumentRepository $documents,
         private FolderRepository $folders,
@@ -436,7 +443,7 @@ final class DocumentService
             disposition: $attachment ? FileResponse::ATTACHMENT : FileResponse::INLINE,
             etag: $etag,
             // Default to the safe (private) policy; the public `/media` branch passes an
-            // explicit immutable `cacheControl` (OutputController).
+            // explicit public one-day `cacheControl` (OutputController, DMS-PUBLIC-CACHE-001).
             cacheControl: $cacheControl ?? 'private, no-cache',
         );
     }
@@ -638,17 +645,23 @@ final class DocumentService
     /**
      * Read-gated byte delivery for a management surface (RF-4a): the current principal
      * needs effective `read` on the document (session principal, domain-enforced — a UI
-     * gate is bypassable). Unlike the public `/media` gate this does NOT require the
-     * active chain: `active` is an output gate for public delivery, and management must
-     * be able to preview inactive documents. Denial → 404 (no existence leak).
+     * gate is bypassable). For a BACKEND identity this does NOT require the active chain:
+     * management must be able to preview inactive documents. Anyone else (a project's
+     * member mount) gets only what is active on an active chain, the rule of the member ZIP
+     * (DMS-ZIP-INACTIVE-001, ADR-017 amendment 2026-12-12 — DMS-DELIVERY-ACTIVE-001).
+     * Denial → 404 (no existence leak).
      *
-     * @throws NotFoundException when unknown, soft-deleted, or not readable
+     * @throws NotFoundException when unknown, soft-deleted, not readable, or inactive for a non-backend identity
      */
     public function serveFor(int $id, ?string $variant = null, bool $download = false): FileResponse
     {
         $this->authz->require('document', $id, 'read');
         $doc = $this->get($id);
         if ($doc === null) {
+            throw new NotFoundException('Document not found.');
+        }
+        $user = DI::getAuthService()->getCurrentUser();
+        if (!($user !== null && $user->isBackendRealm()) && !$this->isActiveChain($doc)) {
             throw new NotFoundException('Document not found.');
         }
 
@@ -658,7 +671,8 @@ final class DocumentService
     /**
      * The file behind a `/media` path (`media/public/imgs/logo.png`, with or without the leading
      * slash or a `?v=` key) for server-side reading — only when the document is public and on an
-     * active chain, exactly what `/media` delivers (kernel `LocalFiles`, 2026-10-23). Null otherwise.
+     * active chain, exactly what `/media` delivers (module-newsletter's inline mail images,
+     * `Mail\DmsImages`). Null otherwise.
      */
     public function publicFileForPath(string $path): ?string
     {
@@ -1804,6 +1818,12 @@ final class DocumentService
      * «everything is plain text but the safe list» took the images and PDFs along on a real host
      * (2026-11-02, `ForceType None` did not undo it). What keeps an active type out of here is
      * materialize(), which copies safe types only; PHP answers the others.
+     *
+     * DMS-PUBLIC-CACHE-001 (ADR-017 amendment 2026-12-12): a static copy carries the same
+     * `Cache-Control` as the PHP fallback, one day, so a document taken off `public` leaves
+     * browser and proxy caches within a day — never the host's or a project's default (a deploy
+     * `.htaccess` may give images a year). Changing this body replaces every partition guard and
+     * sweeps each partition once (DMS-ACTIVE-001).
      */
     private static function partitionGuardBody(): string
     {
@@ -1812,6 +1832,7 @@ final class DocumentService
              . self::executableGuardBlock()
              . "<IfModule mod_headers.c>\n"
              . "    Header always set X-Content-Type-Options \"nosniff\"\n"
+             . "    Header set Cache-Control \"" . self::PUBLIC_CACHE_CONTROL . "\"\n"
              . "</IfModule>\n";
     }
 

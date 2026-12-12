@@ -45,7 +45,7 @@ use Z77\Core\DI,
  *   POST chunk-abort   upload_id → {ok:true}
  *
  *   Any refusal: {ok:false, status:"error", error:"<German message>", data:{message}} with
- *   400 / 403 / 404 / 409 / 413 / 415 / 500 / 507 — never a stack trace.
+ *   400 / 403 / 404 / 409 / 413 / 415 / 429 / 500 / 507 — never a stack trace.
  *
  * A host may add envelope commands to a successful finish by overriding
  * {@see chunkUploadCommands()} (the Drive refreshes its panes and closes the modal).

@@ -90,7 +90,7 @@ trait MediaPickerTrait
      * One file of the picker's upload (THE upload component, one request per file). Same per-file
      * envelope as the Drive's {@see DriveControllerTrait::uploadAction()} — through the same
      * {@see DriveControllerTrait::storeUpload()}, i.e. {@see UploadService::save()} with the
-     * session's user as `createdBy` — and on success the grid of the folder, the new document
+     * session's backend user as `createdBy` (null for another realm) — and on success the grid of the folder, the new document
      * marked (the component runs it once, after the last file).
      */
     #[Fetch, HttpMethod('POST')]

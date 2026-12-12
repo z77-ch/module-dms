@@ -430,7 +430,7 @@ trait DriveControllerTrait
     /**
      * ONE uploaded file through the USER path — {@see UploadService::save()}: the session's
      * `write` on the folder (domain gate, R-authz-1), the allowlist on the sniffed bytes, the
-     * duplicate / name conflict / guarded overwrite, `createdBy` = the session's user — and the
+     * duplicate / name conflict / guarded overwrite, `createdBy` = the session's backend user (null for another realm) — and the
      * component's per-file envelope (`success {id, name}` · `duplicate` · `conflict` · `error
      * {name, message}`). `$success` builds the answer of the endpoint (its commands) for the
      * saved document. Shared by the Drive's {@see uploadAction} and the media picker's upload.
@@ -445,7 +445,11 @@ trait DriveControllerTrait
         ?\Z77\Shared\ValueObjects\UploadedFile $poster = null,
     ): FetchResponse {
         $overwrite = (bool) DI::getRequest()->getPostParameter('overwrite');
-        $createdBy = DI::getAuthService()->getCurrentUser()?->getId();
+        // createdBy/owner are backend ids (Principal::fromAuthUser) — a member's id is another
+        // id space and must not land there; derived as ChunkedUploadService::create() does
+        // (EXT-DMS-02, DMS-UPLOAD-OWNER-001).
+        $user      = DI::getAuthService()->getCurrentUser();
+        $createdBy = $user !== null && $user->isBackendRealm() && is_int($user->getId()) ? $user->getId() : null;
         $name      = $file->originalName;
 
         try {

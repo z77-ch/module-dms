@@ -137,6 +137,7 @@ trait ZipBundleTrait
                 $request->getRange(),
                 $request->getIfNoneMatch(),
                 $request->isHead(),
+                $request->getIfRange(),
             );
         } catch (ZipBundleException $e) {
             return $this->zipRefusal($e);

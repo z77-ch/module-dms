@@ -705,7 +705,7 @@ final class ZipBundleService
      * @throws ZipBundleException 404 unknown / expired / another person's, 403 `read` withdrawn,
      *                            409 not ready, a document deleted or changed
      */
-    public function serve(string $id, string $rangeHeader = '', ?string $ifNoneMatch = null, bool $head = false): ByteSourceResponse
+    public function serve(string $id, string $rangeHeader = '', ?string $ifNoneMatch = null, bool $head = false, ?string $ifRange = null): ByteSourceResponse
     {
         $m = $this->owned($id);
         if ($m['state'] !== self::STATE_READY) {
@@ -715,15 +715,17 @@ final class ZipBundleService
             );
         }
 
+        // The slice through the same two readings as the answer: an `If-Range` naming another
+        // version makes it the whole, so the gate checks every entry (FILE-RESPONSE-HEAD-001).
         $layout = $this->layout($m);
-        $range  = $head ? null : ByteRange::parse($rangeHeader, $layout->size());
+        $etag   = self::etag($m);
+        $range  = $head ? null : ByteRange::parse(ByteRange::underIfRange($rangeHeader, $ifRange, $etag), $layout->size());
         foreach ($this->gatedEntries($layout, $range) as $index) {
             $this->gate($m['entries'][$index]);
         }
 
         // The download begins with the first piece answered, wherever it starts. No HEAD, no 304
         // and no 416: those send no byte of it.
-        $etag = self::etag($m);
         if (!$head && $range !== false && !Etag::matches($ifNoneMatch, $etag)) {
             $this->announceDownload($id, $m);
             if ($range === null || $range[0] === 0) {
@@ -739,6 +741,7 @@ final class ZipBundleService
             rangeHeader: $rangeHeader,
             ifNoneMatch: $ifNoneMatch,
             head: $head,
+            ifRange: $ifRange,
         );
     }
 

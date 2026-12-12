@@ -2,6 +2,7 @@
 
 namespace Z77\Module\Dms\Services;
 
+use Z77\Core\DI;
 use Z77\Module\Dms\Images\DocumentKind;
 use Z77\Module\Dms\Images\UploadTypes;
 use Z77\Module\Dms\Entities\Document;
@@ -243,7 +244,12 @@ final class UploadService
 
         $existing = $this->findLiveByName($folderId, $file->originalName);
         if ($existing !== null) {
-            if ($existing->getChecksum() === $checksum) {
+            // A non-backend identity (a member mount) must not learn whether an INACTIVE document
+            // holds the same bytes: the plain name conflict for both, never `duplicate`
+            // (EXT-DMS-03, DMS-CONFLICT-HIDDEN-001 — the rule of DMS-ZIP-INACTIVE-001).
+            $user   = DI::getAuthService()->getCurrentUser();
+            $hidden = !($user !== null && $user->isBackendRealm()) && !DocumentService::create()->isActiveChain($existing);
+            if (!$hidden && $existing->getChecksum() === $checksum) {
                 throw new DuplicateUploadException(
                     t('dms.upload.duplicate', ['name' => $file->originalName])
                 );

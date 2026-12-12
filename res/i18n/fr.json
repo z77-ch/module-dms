@@ -43,6 +43,7 @@
     "dms.upload.tooLarge": "Fichier trop volumineux (max. {$max}).",
     "dms.upload.noExtension": "Les fichiers sans extension valable ne peuvent pas être téléversés.",
     "dms.upload.noSpace": "Espace de stockage insuffisant sur le serveur pour ce fichier.",
+    "dms.upload.tooManyOpen": "{$max} téléversements sont déjà en cours. Un autre sera possible dès que l’un d’eux sera terminé ou annulé.",
     "dms.upload.checksumMissing": "La somme de contrôle du fragment manque ou n’est pas valable.",
     "dms.upload.chunkSize": "Le fragment n’a pas la bonne taille.",
     "dms.upload.chunkDamaged": "Fragment reçu endommagé — il est renvoyé.",

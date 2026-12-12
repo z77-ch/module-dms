@@ -88,7 +88,7 @@ final class ActivityLog
             if ($request->isHead() || Etag::matches($request->getIfNoneMatch(), $etag)) {
                 return false;
             }
-            $range = ByteRange::parse($request->getRange(), (int) filesize($path));
+            $range = ByteRange::parse(ByteRange::underIfRange($request->getRange(), $request->getIfRange(), $etag), (int) filesize($path));
 
             return $range === null || ($range !== false && $range[0] === 0);
         } catch (\Throwable $e) {

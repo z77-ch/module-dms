@@ -43,6 +43,7 @@
     "dms.upload.tooLarge": "File too large (max. {$max}).",
     "dms.upload.noExtension": "Files without a valid extension cannot be uploaded.",
     "dms.upload.noSpace": "Not enough storage space on the server for this file.",
+    "dms.upload.tooManyOpen": "{$max} uploads are already running. Another one is possible once one has finished or been cancelled.",
     "dms.upload.checksumMissing": "The chunk’s checksum is missing or invalid.",
     "dms.upload.chunkSize": "The chunk has the wrong size.",
     "dms.upload.chunkDamaged": "Chunk arrived damaged — it is being sent again.",

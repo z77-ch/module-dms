@@ -80,7 +80,10 @@ class OutputController extends AbstractBaseController
             } catch (\RuntimeException $e) {
                 error_log('[dms] ' . $e->getMessage());
             }
-            $cacheControl = 'public, max-age=31536000, immutable';
+            // One day, not a year immutable (DMS-PUBLIC-CACHE-001, ADR-017 amendment 2026-12-12):
+            // a document taken off `public` must leave the caches within a day; `?v=` still
+            // renews the URL when the bytes change. The static copy's guard sends the same.
+            $cacheControl = DocumentService::PUBLIC_CACHE_CONTROL;
             $report       = false; // the anonymous world: nobody's action, and a static copy never reaches PHP
         } else {
             // protected / sealed — effective READ + the full active chain, BEFORE bytes.
