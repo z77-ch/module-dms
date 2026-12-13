@@ -40,12 +40,16 @@ final class ImageProfileRegistry
     /** The Drive preview-pane size — kept alongside the thumb when a project profile applies. */
     public const ADMIN_PREVIEW = 'm';
 
-    /** Built-in `admin` profile widths (framework-fixed, OPEN-8). */
+    /**
+     * Built-in `admin` profile widths (framework-fixed, OPEN-8). `xl` encodes at 82 instead of
+     * the installation's quality: a source no wider than 2048 px is not downscaled, and its
+     * re-encode at 90 came out heavier than the source (owner 2026-12-13, DMS-VARIANT-XL-SOURCE-001).
+     */
     private const ADMIN_VARIANTS = [
         's'  => ['w' => 160],
         'm'  => ['w' => 480],
         'l'  => ['w' => 1024],
-        'xl' => ['w' => 2048],
+        'xl' => ['w' => 2048, 'q' => 82],
     ];
 
     private ImageProfile $admin;

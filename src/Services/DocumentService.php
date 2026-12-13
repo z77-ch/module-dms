@@ -1829,8 +1829,10 @@ final class DocumentService
      * DMS-PUBLIC-CACHE-001 (ADR-017 amendment 2026-12-12): a static copy carries the same
      * `Cache-Control` as the PHP fallback, one day, so a document taken off `public` leaves
      * browser and proxy caches within a day — never the host's or a project's default (a deploy
-     * `.htaccess` may give images a year). Changing this body replaces every partition guard and
-     * sweeps each partition once (DMS-ACTIVE-001).
+     * `.htaccess` may give images a year). A host's `mod_expires` adds an `Expires` of its own
+     * beside it (z77.ch: seven days, 2026-12-12) — unset, so the answer carries ONE lifetime
+     * (owner 2026-12-13). Changing this body replaces every partition guard and sweeps each
+     * partition once (DMS-ACTIVE-001).
      */
     private static function partitionGuardBody(): string
     {
@@ -1840,6 +1842,7 @@ final class DocumentService
              . "<IfModule mod_headers.c>\n"
              . "    Header always set X-Content-Type-Options \"nosniff\"\n"
              . "    Header set Cache-Control \"" . self::PUBLIC_CACHE_CONTROL . "\"\n"
+             . "    Header unset Expires\n"
              . "</IfModule>\n";
     }
 
