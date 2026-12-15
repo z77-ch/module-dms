@@ -76,7 +76,7 @@ $ctx = '&folder=' . ($selectedFolderId ?? '') . '&doc=' . ($selectedDoc ?? '');
           <?php if ($f['dimensions'] !== null): ?><span class="dms-file__meta-sep">·</span><span><?= e($f['dimensions']) ?></span><?php endif; ?>
         </div>
       </a>
-      <span class="dms-file__badge dms-file__badge--<?= e($f['deliveryMode']) ?>"><?= e($f['deliveryMode']) ?></span>
+      <span class="dms-file__badge dms-file__badge--<?= e($f['deliveryMode']) ?>"><?= e(ucfirst($f['deliveryMode'])) ?></span>
     </div>
     <?php endforeach; ?>
   </div>

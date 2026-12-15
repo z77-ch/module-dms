@@ -164,8 +164,6 @@
     border-radius:  var(--dms-radius-pill);
     font-size:      var(--dms-font-size-xs);
     font-weight:    var(--dms-font-weight-semibold);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     line-height:    1.6;
 }
 .dms-file__badge--public    { background: var(--dms-success-bg); color: var(--dms-success); }
