@@ -1170,28 +1170,33 @@ trait DriveControllerTrait
     // ── trash (soft-delete recovery, ADR-017) ────────────────────────────────────
 
     /**
-     * The trash panel: lists the soft-deleted documents (domain-scoped) with restore /
-     * permanent delete. Self-refreshing like the ACL panel — a restore/purge POST
-     * re-renders the panel into the popup (`text/html`), so the modal stays open — AND
-     * carries pane-refresh commands in the embedded envelope, so a restored document
-     * reappears in the list behind the modal without a full reload. The current Drive
-     * selection travels in the trash URL (`?folder=&doc=`, server-built on the
-     * breadcrumb pane — same mechanism as the ⋮ action hub). Purge respects
-     * `retentionUntil`; restore needs the original folder to still exist.
+     * «Papierkorb»: the soft-deleted documents (domain-scoped) as a STANDARD LIST in its own
+     * window (mask `dms-trash`, {@see TrashListing}, owner 2026-12-20; a popup until then) —
+     * search and sort per column, 50 per page, reloaded alone in its fetch region. A row's ⋮
+     * ({@see trashActionsAction}) restores or deletes for good; the POST answers with the window's
+     * content in the SAME list state (`text/html`, so the window stays open) AND carries
+     * pane-refresh commands in the embedded envelope, so a restored document reappears in the list
+     * behind without a full reload. The current Drive selection travels in the trash URL
+     * (`?folder=&doc=`, server-built on the breadcrumb pane — same mechanism as the ⋮ action hub).
+     * Purge respects `retentionUntil`; restore needs the original folder to still exist.
      *
-     * `#[Fetch]` (both verbs): the panel is opened with `fetch.get` and its forms post
-     * with `data-fetch-post`. The row ops (restore/purge) keep their per-entity token;
-     * the `purgeAll` op ("Papierkorb leeren", 2026-07-16) spans n documents and carries
-     * none — requiring Fetch mode makes the global AccessGuard CSRF gate the authority
-     * (DMS-SEC-001 rule, pattern {@see folderAddAction}).
+     * `#[Fetch]` (both verbs): the window is fetched and its forms post with `data-fetch-post`.
+     * The row ops (restore/purge) keep their per-entity token; the `purgeAll` op («Papierkorb
+     * leeren», 2026-07-16) spans n documents and carries none — requiring Fetch mode makes the
+     * global AccessGuard CSRF gate the authority (DMS-SEC-001 rule, pattern {@see folderAddAction}).
+     * `purgeAll` always means the WHOLE trash, never the search: its confirm step counts all
+     * entries and says so, and the list comes back without a search.
      */
     #[Fetch]
     protected function trashAction(): HtmlResponse|FetchResponse
     {
-        $mutated = false;
+        $mutated    = false;
+        $definition = TrashListing::definition();
+        $state      = $definition->readRequest(DI::getRequest());
         if (DI::getRequest()->isPost()) {
             $body = DI::getRequest()->getJsonBody();
             if (($body['op'] ?? '') === 'purgeAll') {
+                $state = $definition->read([]); // the whole trash was meant, not a search
                 // Empty the whole trash: loop the principal-scoped listDeleted() through
                 // the EXISTING gated purge() (manage + retention per document, bulk rule).
                 // A retention-blocked document is skipped and stays in the trash.
@@ -1235,30 +1240,42 @@ trait DriveControllerTrait
             }
         }
 
-        // The panel's own address, selection included and `confirm` left out: the action row's
-        // «Papierkorb leeren …» and the confirm step's «Zurück» lead back to it, whichever URL
-        // this request came through (DMS-FORM-ACTIONS-001).
-        $trashQuery = http_build_query(array_filter([
-            'folder' => (int) DI::getRequest()->getGetParameter('folder') ?: null,
-            'doc'    => (int) DI::getRequest()->getGetParameter('doc') ?: null,
-        ]));
-        $trashUrl = $this->groupBase() . '/drive/trash' . ($trashQuery !== '' ? '?' . $trashQuery : '');
-        $items    = $this->trashRows();
+        // The list's own address (DMS-FORM-ACTIONS-001): every link and form carries the Drive
+        // selection beside the list state, whichever URL this request came through.
+        $trashUrl = $this->groupBase() . '/drive/trash';
+        $keep     = $this->trashKeep();
+        $rows     = $this->trashRows();
+        $found    = TrashListing::apply($rows, $state);
+        $paging   = $state->paging(count($found));
+        $vm       = [
+            'definition' => $definition,
+            'state'      => $state,
+            'paging'     => $paging,
+            'total'      => count($rows),
+            'trashUrl'   => $trashUrl,
+            'keep'       => $keep,
+        ];
 
         // «Papierkorb leeren …» opens a confirm step first (GET only — the POST of that step
         // carries `op=purgeAll` and lands in the branch above). An empty trash has nothing
-        // to confirm: the panel again.
-        if (!DI::getRequest()->isPost() && DI::getRequest()->getGetParameter('confirm') === 'purge-all' && $items !== []) {
-            $response = $this->html(['count' => count($items), 'trashUrl' => $trashUrl]);
+        // to confirm: the list again.
+        if (!DI::getRequest()->isPost() && DI::getRequest()->getGetParameter('confirm') === 'purge-all' && $rows !== []) {
+            $response = $this->html($vm);
             $this->layoutManager->addPartials('_trashConfirmPurge', 'Documents/DriveController', self::DMS_NS);
             return $response;
         }
 
-        $response = $this->html(['items' => $items, 'trashUrl' => $trashUrl]);
+        $response = $this->html($vm + [
+            'items' => array_map(
+                fn(array $row): array => $row + ['size' => $this->humanSize($row['bytes'])],
+                array_slice($found, $paging->offset(), $paging->pageSize),
+            ),
+            'actionsUrl' => $this->groupBase() . '/drive/trash-actions',
+        ]);
         $this->layoutManager->addPartials('_trash', 'Documents/DriveController', self::DMS_NS);
 
         if ($mutated) {
-            // Refresh the Drive panes behind the open modal (a restore puts the document
+            // Refresh the Drive panes behind the open window (a restore puts the document
             // back into the list). Selection comes from the trash URL's query params.
             $vm = $this->buildViewModel($this->folderParam(), $this->docParam());
             foreach (['_tree' => '.dms-drive__tree', '_breadcrumb' => '.dms-drive__breadcrumb',
@@ -1271,21 +1288,93 @@ trait DriveControllerTrait
     }
 
     /**
-     * Soft-deleted documents as flat rows for the trash panel. Scoping happens in the
-     * domain ({@see DocumentService::listDeleted} — only what the principal may manage).
+     * The ⋮ of one trash row (GET, `?id=` beside the list state): «Wiederherstellen» and
+     * «Endgültig löschen», each a small form that posts to {@see trashAction} with the document's
+     * own token. Only a document the trash lists for this principal gets a menu (RF-4a).
+     */
+    #[Fetch]
+    protected function trashActionsAction(): HtmlResponse|FetchResponse
+    {
+        $id  = (int) DI::getRequest()->getGetParameter('id');
+        $doc = null;
+        foreach ($this->docService()->listDeleted() as $candidate) {
+            if ((int) $candidate->getId() === $id) {
+                $doc = $candidate;
+                break;
+            }
+        }
+        if ($doc === null) {
+            return $this->fetchError('Dokument nicht gefunden');
+        }
+        $state    = TrashListing::definition()->readRequest(DI::getRequest());
+        $query    = trim(http_build_query($this->trashKeep()) . '&' . $state->query(['page' => $state->page]), '&');
+        $response = $this->html([
+            'id'         => $id,
+            'name'       => $doc->getDisplayName(),
+            'entityCsrf' => DI::getCsrfService()->generateEntityToken('document', $id),
+            'postUrl'    => $this->groupBase() . '/drive/trash' . ($query !== '' ? '?' . $query : ''),
+        ]);
+        $this->layoutManager->addPartials('_trashActions', 'Documents/DriveController', self::DMS_NS);
+
+        return $response;
+    }
+
+    /**
+     * The Drive selection the trash carries along, so its answers refresh that view.
      *
-     * @return list<array{id:int, name:string, deletedAt:?string, entityCsrf:string}>
+     * @return array<string, int>
+     */
+    private function trashKeep(): array
+    {
+        return array_filter([
+            'folder' => (int) DI::getRequest()->getGetParameter('folder'),
+            'doc'    => (int) DI::getRequest()->getGetParameter('doc'),
+        ], static fn(int $id): bool => $id > 0);
+    }
+
+    /**
+     * Soft-deleted documents as flat rows for {@see TrashListing}. Scoping happens in the domain
+     * ({@see DocumentService::listDeleted} — only what the principal may manage). The folder is
+     * named by its path below the drive root, and only when the principal may read it: a name that
+     * is not shown cannot be searched for either.
+     *
+     * @return list<array{id:int, name:string, folder:string, deletedAt:?\DateTimeImmutable, bytes:int}>
      */
     private function trashRows(): array
     {
+        $index = [];
+        foreach ($this->folderRepo()->findAll() as $folder) {
+            $index[(int) $folder->getId()] = $folder;
+        }
+        $authz = Authz::create();
+        $paths = [];
+        $path  = static function (int $id) use ($index, $authz, &$paths): string {
+            if (isset($paths[$id])) {
+                return $paths[$id];
+            }
+            $names = [];
+            // Upwards as far as the principal may read; the drive root itself (no parent) is not
+            // named — every path would start with it.
+            for ($cur = $id, $guard = 50; $guard-- > 0; $cur = (int) $index[$cur]->getParentId()) {
+                if (!isset($index[$cur]) || $index[$cur]->getParentId() === null || !$authz->allows('folder', $cur, 'read')) {
+                    break;
+                }
+                array_unshift($names, $index[$cur]->getName());
+            }
+
+            return $paths[$id] = $names !== [] ? implode(' › ', $names) : TrashListing::NO_FOLDER;
+        };
+
+        $zone = new \DateTimeZone(date_default_timezone_get());
         $rows = [];
         foreach ($this->docService()->listDeleted() as $doc) {
-            $id     = (int) $doc->getId();
-            $rows[] = [
-                'id'         => $id,
-                'name'       => $doc->getDisplayName(),
-                'deletedAt'  => $doc->getDeletedAt(),
-                'entityCsrf' => DI::getCsrfService()->generateEntityToken('document', $id),
+            $deleted = $doc->getDeletedAt() !== null ? date_create_immutable($doc->getDeletedAt()) : false;
+            $rows[]  = [
+                'id'        => (int) $doc->getId(),
+                'name'      => $doc->getDisplayName(),
+                'folder'    => $path((int) $doc->getFolderId()),
+                'deletedAt' => $deleted !== false ? $deleted->setTimezone($zone) : null, // stored in UTC
+                'bytes'     => $doc->getSizeBytes(),
             ];
         }
         return $rows;
@@ -1363,12 +1452,13 @@ trait DriveControllerTrait
     }
 
     /**
-     * Flat, depth-indented folder list for the upload / move target selects — only the
-     * folders the principal may `read` (RF-4a; write is enforced in the domain on use).
+     * The folders the upload / move dialogs offer as a target, as the tree picker's nodes
+     * (`partials/folderField`): tree order, a parent before its children — only the folders the
+     * principal may `read` (RF-4a; write is enforced in the domain on use).
      * When `$excludeId` is given, that folder AND its whole subtree are skipped (so a
      * folder can never be moved into itself or a descendant).
      *
-     * @return list<array{id:int, label:string}>
+     * @return list<array{id:int, parent:?int, name:string}>
      */
     private function folderOptions(?int $excludeId = null): array
     {
@@ -1377,7 +1467,7 @@ trait DriveControllerTrait
         $authz   = Authz::create();
 
         $options = [];
-        $walk = function (?int $parentId, int $depth) use (&$walk, $folders, $tree, &$options, $excludeId, $authz): void {
+        $walk = function (?int $parentId, ?int $parentNode) use (&$walk, $folders, $tree, &$options, $excludeId, $authz): void {
             foreach ($tree->children($folders, $parentId, null) as $folder) {
                 $fid = (int) $folder->getId();
                 if ($excludeId !== null && $fid === $excludeId) {
@@ -1386,11 +1476,8 @@ trait DriveControllerTrait
                 if (!$authz->allows('folder', $fid, 'read')) {
                     continue; // unreadable subtree is not offered (children inherit the miss)
                 }
-                $options[] = [
-                    'id'    => $fid,
-                    'label' => str_repeat('— ', $depth) . $folder->getName(),
-                ];
-                $walk($fid, $depth + 1);
+                $options[] = ['id' => $fid, 'parent' => $parentNode, 'name' => $folder->getName()];
+                $walk($fid, $fid);
             }
         };
 
@@ -1402,12 +1489,12 @@ trait DriveControllerTrait
         if ($mountRootId !== null) {
             $root = $this->folderRepo()->find($mountRootId);
             if ($root !== null && $mountRootId !== $excludeId && $authz->allows('folder', $mountRootId, 'read')) {
-                $options[] = ['id' => $mountRootId, 'label' => $root->getName()];
-                $walk($mountRootId, 1);
+                $options[] = ['id' => $mountRootId, 'parent' => null, 'name' => $root->getName()];
+                $walk($mountRootId, $mountRootId);
             }
         } else {
             $drive = $this->folderRepo()->findDriveRoot();
-            $walk($drive?->getId(), 0);
+            $walk($drive?->getId(), null); // the top level: no node above it
         }
         return $options;
     }

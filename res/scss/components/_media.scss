@@ -17,6 +17,7 @@
     --dms-media-accent:      #0aa5b5;
     --dms-media-accent-soft: #e0f4f6;
     --dms-media-warn:        #b45309;
+    --dms-media-danger:      #b3261e;
     --dms-media-radius:      8px;
 }
 
@@ -53,6 +54,8 @@
     object-fit: cover;
 }
 .dms-media-field__thumb:is(.is-empty, .is-missing) .dms-media-field__frame { border-style: dashed; }
+// Refused by the host's save: the field's own frame in red, as on every field (css-backend.md).
+.dms-media-field:has([data-media-field-input][aria-invalid="true"]) .dms-media-field__frame { border-color: var(--dms-media-danger); }
 .dms-media-field__name {
     min-width:     0;
     overflow:      hidden;

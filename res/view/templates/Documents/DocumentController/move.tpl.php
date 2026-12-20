@@ -1,7 +1,7 @@
 <?php
 /**
  * @var \Z77\Module\Dms\Entities\Document $doc
- * @var list<array{id:int, label:string}> $folderOptions
+ * @var list<array{id:int, parent:?int, name:string}> $folderOptions
  * @var string $entityCsrf
  * @var string $postUrl  submit target (defaults to the legacy documents endpoint; the Drive passes its own)
  */
@@ -15,12 +15,8 @@ $current = $doc->getFolderId();
     <div class="be-modal__body">
         <div class="be-form__grid" style="grid-template-columns:1fr">
             <div class="be-form__field" data-z77-field-wrapper>
-                <label>Zielordner für «<?= e($doc->getDisplayName()) ?>»</label>
-                <select name="folder_id" required>
-                    <?php foreach ($folderOptions as $opt): ?>
-                    <option value="<?= (int)$opt['id'] ?>"<?= $current === $opt['id'] ? ' selected' : '' ?>><?= e($opt['label']) ?></option>
-                    <?php endforeach; ?>
-                </select>
+                <label for="dms-move-folder">Zielordner für «<?= e($doc->getDisplayName()) ?>»</label>
+                <?= $this->partial('partials/folderField', ['selectId' => 'dms-move-folder', 'nodes' => $folderOptions, 'selected' => $current], 'Z77\\Module\\Dms') ?>
             </div>
         </div>
     </div>

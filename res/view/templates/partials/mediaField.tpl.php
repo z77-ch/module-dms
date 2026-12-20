@@ -39,6 +39,8 @@
  * @var bool|null       $public   only documents delivered publicly may be chosen (default true)
  * @var bool|null       $required marks the label (the host's save enforces it)
  * @var string|null     $hint     a line under the field
+ * @var string|null     $error    the refusal of the host's save, at the field (`aria-invalid` on the
+ *                                hidden input — the frame turns red)
  * @var string|null     $base     the backend documents mount (default `/backend/documents`)
  */
 use Z77\Module\Dms\Ui\MediaField;
@@ -61,6 +63,10 @@ foreach ((array) ($inputAttrs ?? []) as $attr => $attrValue) {
         $inputAttr .= ' ' . $attr . '="' . e((string) $attrValue) . '"';
     }
 }
+$error     = (string) ($error ?? '');
+if ($error !== '') {
+    $inputAttr .= ' aria-invalid="true"';
+}
 $rootClass = trim('be-form__field dms-media-field ' . (string) ($class ?? ''));
 ?>
 <div class="<?= e($rootClass) ?>" id="<?= e($fieldId) ?>" data-media-field data-z77-field-wrapper>
@@ -76,5 +82,8 @@ $rootClass = trim('be-form__field dms-media-field ' . (string) ($class ?? ''));
     <template data-media-field-empty><?= $this->partial('partials/mediaFieldThumb', ['thumb' => MediaField::thumb(null, $base)], MediaField::NS) ?></template>
     <?php if (!empty($hint)): ?>
     <small class="be-form__hint"><?= e((string) $hint) ?></small>
+    <?php endif; ?>
+    <?php if ($error !== ''): ?>
+    <small class="be-form__field-error" data-z77-field-error><?= e($error) ?></small>
     <?php endif; ?>
 </div>

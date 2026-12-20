@@ -8,7 +8,7 @@
  * @var list<string>                     $names         display names of the selection
  * @var string                           $idsCsv        "33,35,…"
  * @var int|null                         $currentFolder
- * @var list<array{id:int, label:string}> $folderOptions
+ * @var list<array{id:int, parent:?int, name:string}> $folderOptions
  * @var string                           $postUrl
  */
 ?>
@@ -24,12 +24,8 @@
         </ul>
         <div class="be-form__grid" style="grid-template-columns:1fr">
             <div class="be-form__field" data-z77-field-wrapper>
-                <label>Zielordner</label>
-                <select name="folder_id" required>
-                    <?php foreach ($folderOptions as $opt): ?>
-                    <option value="<?= (int) $opt['id'] ?>"<?= $currentFolder === $opt['id'] ? ' selected' : '' ?>><?= e($opt['label']) ?></option>
-                    <?php endforeach; ?>
-                </select>
+                <label for="dms-bulk-move-folder">Zielordner</label>
+                <?= $this->partial('partials/folderField', ['selectId' => 'dms-bulk-move-folder', 'nodes' => $folderOptions, 'selected' => $currentFolder], 'Z77\\Module\\Dms') ?>
             </div>
         </div>
     </div>

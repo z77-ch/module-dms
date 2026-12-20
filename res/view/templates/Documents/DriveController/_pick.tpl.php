@@ -7,11 +7,13 @@
  *
  * Left the folder tree below the picker's root (readable folders only, RF-4), right the shown
  * folder: its delivery, the upload component (THE upload, `drop` shape — into THIS folder, through
- * the user path) and the grid. A folder click loads the picker anew into this window
- * (`data-window-link`), so the upload is bound again with the new folder in its form; an upload
- * replaces only the grid. A grid item is a submit of the ONE choose form (`doc=<id>`): the answer
- * fills the opener's media field and closes the window. A document that may not be chosen
- * (`public=1` and not delivered openly) is shown disabled with its reason.
+ * the user path) and the grid with its search by file name and its pager ({@see _pickGrid.tpl.php},
+ * a fetch region of its own: searching or paging leaves the upload alone). A folder click loads the
+ * picker anew into this window (`data-window-link`), without the search, so the upload is bound
+ * again with the new folder in its form; an upload replaces only the grid. A grid item is a submit
+ * of the ONE choose form (`doc=<id>`): the answer fills the opener's media field and closes the
+ * window. A document that may not be chosen (`public=1` and not delivered openly) is shown disabled
+ * with its reason.
  *
  * @var string      $target        DOM id of the media field the choice goes to ('' = browse only)
  * @var string      $origin        where the picker was opened from (`_origin`, ADR-047)
@@ -23,7 +25,7 @@
  * @var string      $title
  * @var list<array<string, mixed>> $nodes  folder nodes (MediaPickerTrait / DriveControllerTrait::folderNodes)
  * @var array{id:int, name:string, mode:string}|null $folder  the shown folder
- * @var list<array<string, mixed>> $items  grid items
+ * @var array<string, mixed>|null $grid  what `_pickGrid` renders (null: no folder shown)
  * @var \Z77\Shared\Upload\UploadPolicy|null $uploadPolicy
  * @var string|null $uploadNote    why there is no upload here (shown instead)
  * @var bool        $public
@@ -108,13 +110,9 @@ $modeBadge = ['public' => 'badge--success', 'protected' => 'badge--muted', 'seal
                 <input type="hidden" name="folder" value="<?= (int) $folder['id'] ?>">
                 <?php endif; ?>
             </form>
-            <?= $this->partial('Documents/DriveController/_pickGrid', [
-                'items'  => $items,
-                'formId' => $formId,
-                'folder' => $folder,
-                'accept' => $accept,
-                'fresh'  => null,
-            ], 'Z77\\Module\\Dms') ?>
+            <?php if ($grid !== null): ?>
+            <?= $this->partial('Documents/DriveController/_pickGrid', $grid, 'Z77\\Module\\Dms') ?>
+            <?php endif; ?>
         </section>
     </div>
 </div>

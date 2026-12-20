@@ -20,7 +20,7 @@
  *
  * @var \Z77\Shared\Upload\UploadPolicy $uploadPolicy
  * @var int|null $folderId       target folder pre-selected (the folder open in the Drive)
- * @var list<array{id:int, label:string}> $folderOptions
+ * @var list<array{id:int, parent:?int, name:string}> $folderOptions
  * @var string|null $targetDelivery effective delivery of the pre-selected folder
  * @var array{base:string, chunkBytes:int, max:int} $chunkTransport config of the `dms-chunk` transport
  */
@@ -32,11 +32,7 @@ ob_start();
         <?php if ($folderOptions === []): ?>
         <p class="be-form__hint">Es gibt noch keinen Ordner — bitte zuerst einen Ordner anlegen.</p>
         <?php else: ?>
-        <select id="dms-upload-folder" name="folder_id" required>
-            <?php foreach ($folderOptions as $opt): ?>
-            <option value="<?= (int) $opt['id'] ?>"<?= $folderId === $opt['id'] ? ' selected' : '' ?>><?= e($opt['label']) ?></option>
-            <?php endforeach; ?>
-        </select>
+        <?= $this->partial('partials/folderField', ['selectId' => 'dms-upload-folder', 'nodes' => $folderOptions, 'selected' => $folderId], 'Z77\\Module\\Dms') ?>
         <?php endif; ?>
     </div>
     <div class="be-form__field" data-z77-field-wrapper>

@@ -11,6 +11,10 @@ use Z77\Core\DI,
     Z77\Shared\Attributes\Csrf,
     Z77\Shared\Attributes\Fetch,
     Z77\Shared\Attributes\HttpMethod,
+    Z77\Shared\Listing\Column,
+    Z77\Shared\Listing\ListDefinition,
+    Z77\Shared\Listing\ListState,
+    Z77\Shared\Listing\Parsers,
     Z77\Shared\Upload\UploadPolicy,
     Z77\Module\Dms\Entities\Document,
     Z77\Module\Dms\Entities\Folder,
@@ -29,7 +33,8 @@ use Z77\Core\DI,
  *          page: the folder tree below `root`, the shown folder's grid (`accept`), the upload
  *          into the shown folder. Parameters: `target` (the field's DOM id), `root` (a folder id
  *          or a partition key / slug — FIND-only), `accept` (`image` | ''), `public` (1 = only
- *          documents delivered openly may be chosen), `folder` (the shown folder);
+ *          documents delivered openly may be chosen), `folder` (the shown folder), `f_name` (a
+ *          part of the file name — the SHOWN folder only) and `page` (owner 2026-12-20);
  *   - POST `pick` `doc=<id>` — the choice, judged again (readable, `accept`, inside `root`,
  *          `public`). Fetched: `close-modal` (this window) and the commands that fill the field
  *          `#<target>` in the ORIGIN the picker was opened from (ADR-047 part 2);
@@ -46,6 +51,9 @@ use Z77\Core\DI,
  */
 trait MediaPickerTrait
 {
+    /** Tiles per page of the picker's grid — a list's page (owner 2026-12-20). */
+    private const PICK_LIMIT = 50;
+
     /**
      * The picker window, and (POST) the choice.
      */
@@ -63,14 +71,8 @@ trait MediaPickerTrait
         if ($rootId === false) {
             return $this->pickRefuse($fetch, 'Ablageort nicht gefunden.', null);
         }
-        $pickUrl = $this->groupBase() . '/drive/pick';
-        $keep    = array_filter([
-            'target'  => $state['target'],
-            'root'    => $state['root'],
-            'accept'  => $state['accept'],
-            'public'  => $state['public'] ? '1' : '',
-            '_origin' => $origin === WindowOrigin::PAGE ? '' : $origin,
-        ], static fn(string $v): bool => $v !== '');
+        $pickUrl = $this->pickUrl();
+        $keep    = $this->pickKeep($state, $origin);
 
         if ($request->isPost()) {
             return $this->pickChoose($fetch, $state, $rootId, $origin, $pickUrl, $keep);
@@ -90,8 +92,9 @@ trait MediaPickerTrait
      * One file of the picker's upload (THE upload component, one request per file). Same per-file
      * envelope as the Drive's {@see DriveControllerTrait::uploadAction()} — through the same
      * {@see DriveControllerTrait::storeUpload()}, i.e. {@see UploadService::save()} with the
-     * session's backend user as `createdBy` (null for another realm) — and on success the grid of the folder, the new document
-     * marked (the component runs it once, after the last file).
+     * session's backend user as `createdBy` (null for another realm) — and on success the grid of
+     * the folder without a search, on the page that holds the new document, the document marked
+     * (the component runs it once, after the last file).
      */
     #[Fetch, HttpMethod('POST')]
     protected function pickUploadAction(): FetchResponse
@@ -129,13 +132,11 @@ trait MediaPickerTrait
             $folderId,
             false,
             function (Document $doc) use ($state, $folder, $rootId): FetchResponse {
-                $grid = (new TemplateRenderer(MediaField::NS))->partial('Documents/DriveController/_pickGrid', [
-                    'items'  => $this->pickItems($folder, $state['accept'], $state['public']),
-                    'formId' => $this->pickFormId($state['target']),
-                    'folder' => ['id' => (int) $folder->getId()],
-                    'accept' => $state['accept'],
-                    'fresh'  => (int) $doc->getId(),
-                ]);
+                $keep = $this->pickKeep($state, WindowOrigin::of(DI::getRequest()));
+                $grid = (new TemplateRenderer(MediaField::NS))->partial(
+                    'Documents/DriveController/_pickGrid',
+                    $this->pickGrid($state, $folder, $keep, null, (int) $doc->getId()),
+                );
                 $scope = '#' . $this->pickDomId($state['target']);
 
                 return $this->fetch()
@@ -261,7 +262,9 @@ trait MediaPickerTrait
                 'name' => $folder->getName(),
                 'mode' => $this->docService()->effectiveFolderDeliveryMode($folder),
             ] : null,
-            'items'        => $folder !== null ? $this->pickItems($folder, $state['accept'], $state['public']) : [],
+            'grid'         => $folder !== null
+                ? $this->pickGrid($state, $folder, $keep, $this->pickDefinition()->readRequest(DI::getRequest()))
+                : null,
             'uploadPolicy' => $uploadPolicy,
             'uploadNote'   => $uploadNote,
             'public'       => $state['public'],
@@ -271,26 +274,87 @@ trait MediaPickerTrait
     }
 
     /**
-     * The grid of one folder: its live documents in the editor's order that the session may read
-     * and that pass `accept`; with `public` the ones not delivered openly are disabled with the
-     * reason.
+     * The grid's search and paging, read like every list's (listing.md): `f_name` — a part of the
+     * file name — and `page`. No column is shown and no sort offered: the tiles keep the editor's
+     * order (DMS-SORT-001), which the one sort key stands for.
+     */
+    private function pickDefinition(): ListDefinition
+    {
+        return new ListDefinition('dms-pick-find', [
+            Column::search('f_name', 'Dateiname', '1fr', 'order', Parsers::text()),
+        ], 'order', self::PICK_LIMIT);
+    }
+
+    /**
+     * What {@see _pickGrid.tpl.php} renders: the search, the page of the SHOWN folder (its
+     * sub-folders have their own place in the tree) and the pager. With `$fresh` — the answer of an
+     * upload — no search and the page that holds that document.
      *
+     * @param array{target: string, root: string, accept: string, public: bool} $state
+     * @param array<string, string> $keep
+     * @return array<string, mixed>
+     */
+    private function pickGrid(array $state, Folder $folder, array $keep, ?ListState $list, ?int $fresh = null): array
+    {
+        $docs = $this->pickDocuments($folder, $state['accept']);
+        $all  = count($docs);
+        if ($list === null) {
+            $at   = array_search($fresh, array_map(static fn(Document $d): int => (int) $d->getId(), $docs), true);
+            $list = $this->pickDefinition()->read(['page' => intdiv((int) $at, self::PICK_LIMIT) + 1]);
+        }
+        $name = mb_strtolower(trim((string) $list->parsed('f_name')));
+        if ($name !== '') {
+            $docs = array_values(array_filter($docs, static fn(Document $d): bool => str_contains(mb_strtolower($d->getDisplayName()), $name)));
+        }
+        $paging = $list->paging(count($docs));
+
+        return [
+            'items'   => $this->pickItems(array_slice($docs, $paging->offset(), $paging->pageSize), $state['public']),
+            'list'    => $list,
+            'paging'  => $paging,
+            'all'     => $all,
+            'domId'   => $this->pickDomId($state['target']),
+            'formId'  => $this->pickFormId($state['target']),
+            'pickUrl' => $this->pickUrl(),
+            'keep'    => $keep + ['folder' => (string) $folder->getId()],
+            'accept'  => $state['accept'],
+            'fresh'   => $fresh,
+        ];
+    }
+
+    /**
+     * The documents of one folder that can stand in the grid: live, in the editor's order, readable
+     * for the session and passing `accept`.
+     *
+     * @return list<Document>
+     */
+    private function pickDocuments(Folder $folder, string $accept): array
+    {
+        $authz = Authz::create();
+
+        return array_values(array_filter(
+            $this->docService()->listByFolder((int) $folder->getId()),
+            static fn(Document $doc): bool => MediaField::accepts($accept, $doc->getKind())
+                && $authz->allows('document', (int) $doc->getId(), 'read'),
+        ));
+    }
+
+    /**
+     * The tiles of one page; with `public` the documents not delivered openly are disabled with
+     * the reason.
+     *
+     * @param list<Document> $page
      * @return list<array<string, mixed>>
      */
-    private function pickItems(Folder $folder, string $accept, bool $public): array
+    private function pickItems(array $page, bool $public): array
     {
         $docs  = $this->docService();
-        $authz = Authz::create();
         $base  = $this->groupBase();
         $items = [];
-        foreach ($docs->listByFolder((int) $folder->getId()) as $doc) {
-            $id = (int) $doc->getId();
-            if (!MediaField::accepts($accept, $doc->getKind()) || !$authz->allows('document', $id, 'read')) {
-                continue;
-            }
+        foreach ($page as $doc) {
             $reason  = $public ? MediaField::publicRefusal($doc, $docs) : null;
             $items[] = [
-                'id'        => $id,
+                'id'        => (int) $doc->getId(),
                 'name'      => $doc->getDisplayName(),
                 'ext'       => strtoupper($doc->getExt()),
                 'thumbUrl'  => MediaField::thumbUrl($doc, $base),
@@ -374,6 +438,28 @@ trait MediaPickerTrait
             'accept' => $accept,
             'public' => (string) ($read('public') ?? '') === '1',
         ];
+    }
+
+    private function pickUrl(): string
+    {
+        return $this->groupBase() . '/drive/pick';
+    }
+
+    /**
+     * What every link and form of the picker carries (defaults left out).
+     *
+     * @param array{target: string, root: string, accept: string, public: bool} $state
+     * @return array<string, string>
+     */
+    private function pickKeep(array $state, string $origin): array
+    {
+        return array_filter([
+            'target'  => $state['target'],
+            'root'    => $state['root'],
+            'accept'  => $state['accept'],
+            'public'  => $state['public'] ? '1' : '',
+            '_origin' => $origin === WindowOrigin::PAGE ? '' : $origin,
+        ], static fn(string $v): bool => $v !== '');
     }
 
     /**

@@ -57,8 +57,8 @@
             return;
         }
 
-        // Trash button: opens the trash panel carrying the CURRENT selection (so a
-        // restore can refresh the panes behind the modal in place). Same
+        // Trash button: opens the trash WINDOW carrying the CURRENT selection (so a
+        // restore can refresh the panes behind it in place). Same
         // breadcrumb-derived, server-built URL mechanism as the upload button.
         var trash = e.target.closest('[data-drive-trash]');
         if (trash && trash.closest('[data-drive-scope]')) {
@@ -66,7 +66,7 @@
             var turl = bct && bct.getAttribute('data-trash-url');
             if (turl) {
                 e.preventDefault();
-                _Z77.core.fetch.get(turl);
+                _Z77.core.windows.open(turl);
             }
             return;
         }

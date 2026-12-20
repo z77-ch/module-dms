@@ -18,7 +18,7 @@
 <p>Beim Hochladen eines Bildes entstehen die verkleinerten Fassungen, die das <strong>Bildprofil</strong> des Ordners verlangt. Alt-Text und Bildunterschrift je Sprache erfasst du in der Ablage unter <strong>Bearbeiten</strong>.</p>
 
 <h4>Bild in einem Formular wählen</h4>
-<p>Wo ein Formular im Backend ein Bild oder eine Datei verlangt, steht ein Bildfeld mit <strong>Auswählen …</strong>. Es öffnet die Ablage in einem Fenster, beschränkt auf den passenden Bereich; dort wählst du eine Datei oder lädst eine neue hoch. Eine Datei, die für die Website nicht öffentlich ist, ist dort grau und nennt den Grund. Gespeichert wird die Datei selbst, nicht ihr Name — umbenennen oder verschieben in der Ablage bricht das Formular nicht.</p>
+<p>Wo ein Formular im Backend ein Bild oder eine Datei verlangt, steht ein Bildfeld mit <strong>Auswählen …</strong>. Es öffnet die Ablage in einem Fenster, beschränkt auf den passenden Bereich; dort wählst du eine Datei oder lädst eine neue hoch. In einem vollen Ordner findest du sie mit der Suche nach dem Dateinamen; gesucht wird im geöffneten Ordner. Eine Datei, die für die Website nicht öffentlich ist, ist dort grau und nennt den Grund. Gespeichert wird die Datei selbst, nicht ihr Name — umbenennen oder verschieben in der Ablage bricht das Formular nicht.</p>
 
 <h4>Wer was sieht</h4>
 <p>Jeder sieht in der Ablage nur die Ordner, für die er ein Recht hat (Lesen, Schreiben, Verwalten); Rechte vergibt man im Dialog <strong>Bearbeiten</strong> eines Ordners, für eine Rolle oder einen einzelnen Benutzer. Auch ein Admin braucht ein Recht; nur der Super-User sieht und darf alles. Bereiche anlegen und Rechte auf Bereichen vergeben darf nur der Super-User.</p>

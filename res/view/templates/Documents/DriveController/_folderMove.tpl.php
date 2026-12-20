@@ -5,7 +5,7 @@
  * itself and its whole subtree (a folder cannot be moved into itself or a descendant).
  *
  * @var \Z77\Module\Dms\Entities\Folder $folder
- * @var list<array{id:int, label:string}> $folderOptions
+ * @var list<array{id:int, parent:?int, name:string}> $folderOptions
  * @var string $entityCsrf
  */
 $current = $folder->getParentId();
@@ -18,13 +18,8 @@ $current = $folder->getParentId();
     <div class="be-modal__body">
         <div class="be-form__grid" style="grid-template-columns:1fr">
             <div class="be-form__field" data-z77-field-wrapper>
-                <label>Zielordner für «<?= e($folder->getName()) ?>»</label>
-                <select name="folder_id">
-                    <option value="0"<?= $current === null ? ' selected' : '' ?>>Wurzelbereich</option>
-                    <?php foreach ($folderOptions as $opt): ?>
-                    <option value="<?= (int) $opt['id'] ?>"<?= $current === $opt['id'] ? ' selected' : '' ?>><?= e($opt['label']) ?></option>
-                    <?php endforeach; ?>
-                </select>
+                <label for="dms-folder-move-folder">Zielordner für «<?= e($folder->getName()) ?>»</label>
+                <?= $this->partial('partials/folderField', ['selectId' => 'dms-folder-move-folder', 'nodes' => $folderOptions, 'selected' => $current, 'noneLabel' => 'Wurzelbereich'], 'Z77\\Module\\Dms') ?>
             </div>
         </div>
     </div>

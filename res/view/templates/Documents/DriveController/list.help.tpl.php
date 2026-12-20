@@ -20,7 +20,7 @@
     <li><strong>Hochladen</strong> öffnet «Dateien hochladen» (siehe unten).</li>
     <li><strong>Neuer Ordner</strong> legt einen Ordner im geöffneten Ordner an.</li>
     <li><strong>Bearbeiten</strong>, <strong>Verschieben</strong> und <strong>Löschen …</strong> wirken auf den geöffneten Ordner. Ein Ordner lässt sich nur löschen, wenn er leer ist.</li>
-    <li><strong>Papierkorb</strong> (Reiter rechts) zeigt die gelöschten Dateien.</li>
+    <li><strong>Papierkorb</strong> (Reiter rechts) öffnet die Liste der gelöschten Dateien (siehe unten).</li>
 </ul>
 
 <h3>Menü einer Zeile (⋮)</h3>
@@ -32,6 +32,7 @@
 <section data-help-field="folder_id">
 <h4>Zielordner</h4>
 <p>Der Ordner, in den die Dateien kommen; vorgewählt ist der geöffnete. Seine Auslieferung und sein Bildprofil gelten für die neuen Dateien.</p>
+<p>Ein Klick ins Feld öffnet die Ordner: einen Teil des Namens tippen sucht in allen Stufen, <strong>›</strong> öffnet die Unterordner. Dasselbe Feld wählt das Ziel beim <strong>Verschieben</strong> einer Datei, mehrerer Dateien und eines Ordners. Ein Ordner lässt sich nicht in sich selbst oder in einen seiner Unterordner verschieben; diese stehen darum nicht zur Wahl.</p>
 </section>
 <section data-help-field="show_original">
 <h4>Originalbild unverändert ausliefern</h4>
@@ -47,7 +48,10 @@
 <p>Das Kästchen an einer Zeile wählt die Datei aus; darauf erscheint eine Leiste mit Anzahl, <strong>Alle</strong>, <strong>Keine</strong>, <strong>Verschieben</strong> und <strong>Löschen</strong> (höchstens 500 Dateien, nur Dateien, keine Ordner). Dateien, für die dir das Recht fehlt, werden übersprungen und in der Meldung genannt.</p>
 
 <h3>Löschen und Papierkorb</h3>
-<p><strong>Löschen</strong> legt eine Datei in den <strong>Papierkorb</strong> — sie wird ab sofort nicht mehr ausgeliefert, bleibt aber erhalten (Aufbewahrung). Im Papierkorb: <strong>Wiederherstellen</strong> legt sie in ihren Ordner zurück, <strong>Endgültig löschen</strong> entfernt Datei und Eintrag unwiderruflich, <strong>Papierkorb leeren …</strong> löscht nach einer Bestätigung alles endgültig, was du löschen darfst. Eine Datei mit laufender <strong>Aufbewahrungsfrist</strong> bleibt im Papierkorb, bis die Frist abgelaufen ist (die Frist gilt bis und mit ihrem letzten Tag; die Meldung nennt das Datum). So eine Frist setzt ein Modul, zum Beispiel für das Foto eines verbuchten Belegs: 10 Jahre ab Ende des Geschäftsjahrs. Löschen in den Papierkorb und Wiederherstellen gehen auch während der Frist.</p>
+<p><strong>Löschen</strong> legt eine Datei in den <strong>Papierkorb</strong> — sie wird ab sofort nicht mehr ausgeliefert, bleibt aber erhalten (Aufbewahrung).</p>
+<p>Der <strong>Papierkorb</strong> ist eine Liste in einem Fenster: Name, Ordner, Datum der Löschung, Grösse; zuletzt Gelöschtes steht oben. Ein Klick auf einen Wert sucht in dieser Spalte (beim Datum ein Tag, ein Monat oder ein Jahr: <code>20.12.2026</code>, <code>12.2026</code>, <code>2026</code>), ein Klick auf den Titel sortiert, <strong>Zurücksetzen</strong> hebt beides auf. Ein Strich beim Ordner heisst: den Ordner gibt es nicht mehr, oder du darfst ihn nicht sehen.</p>
+<p>Das <strong>⋮</strong> links in der Zeile: <strong>Wiederherstellen</strong> legt die Datei in ihren Ordner zurück (gibt es den Ordner nicht mehr, geht das nicht), <strong>Endgültig löschen</strong> entfernt Datei und Eintrag unwiderruflich. <strong>Papierkorb leeren …</strong> löscht nach einer Bestätigung alles endgültig, was du löschen darfst — immer den ganzen Papierkorb, auch wenn die Liste gerade nur gesuchte Dateien zeigt.</p>
+<p>Eine Datei mit laufender <strong>Aufbewahrungsfrist</strong> bleibt im Papierkorb, bis die Frist abgelaufen ist (die Frist gilt bis und mit ihrem letzten Tag; die Meldung nennt das Datum). So eine Frist setzt ein Modul, zum Beispiel für das Foto eines verbuchten Belegs: 10 Jahre ab Ende des Geschäftsjahrs. Löschen in den Papierkorb und Wiederherstellen gehen auch während der Frist.</p>
 
 <h3>Öffentlich, geschützt, versiegelt</h3>
 <ul>
