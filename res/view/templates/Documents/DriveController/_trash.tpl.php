@@ -40,10 +40,10 @@ $extra = $total === 0 ? '' : '<a class="be-btn be-btn--danger" data-window-link 
                 <?php foreach ($items as $it): ?>
                 <div class="be-list__item">
                     <div class="be-list__row">
-                        <span class="be-list__cell"><button type="button" class="be-tree__menu" title="Aktionen" aria-label="<?= e('Aktionen — «' . $it['name'] . '»') ?>" aria-haspopup="menu" aria-expanded="false" data-menu-open="<?= e($link($actionsUrl, trim($query . '&id=' . $it['id'], '&'))) ?>">⋮</button></span>
+                        <span class="be-list__cell"><button type="button" class="be-tree__menu" title="Aktionen" aria-label="<?= e('Aktionen: «' . $it['name'] . '»') ?>" aria-haspopup="menu" aria-expanded="false" data-menu-open="<?= e($link($actionsUrl, trim($query . '&id=' . $it['id'], '&'))) ?>">⋮</button></span>
                         <label class="be-list__cell" for="<?= e($definition->inputId('f_name')) ?>" title="<?= e($it['name']) ?>"><?= e($it['name']) ?></label>
                         <label class="be-list__cell" for="<?= e($definition->inputId('f_folder')) ?>" data-priority="2" title="<?= e($it['folder']) ?>"><?= e($it['folder']) ?></label>
-                        <label class="be-list__cell" for="<?= e($definition->inputId('f_deleted')) ?>"><?= e($it['deletedAt']?->format('d.m.Y') ?? '—') ?></label>
+                        <label class="be-list__cell" for="<?= e($definition->inputId('f_deleted')) ?>"><?= e($it['deletedAt']?->format('d.m.Y') ?? '–') ?></label>
                         <span class="be-list__cell be-list__cell--num" data-priority="3"><?= e($it['size']) ?></span>
                     </div>
                 </div>

@@ -13,7 +13,7 @@
 
 <h3>Ordner und Bereiche</h3>
 <p>Dokumente liegen immer in einem Ordner. Ganz oben steht der <strong>Drive</strong> selbst, die Wurzel: er speichert keine Dateien und lässt sich weder verschieben noch löschen; darum hat sein <strong>⋮</strong> keinen Schalter. Seine Unterordner sind die <strong>Bereiche</strong> (z.B. der Bereich der Website oder der Bereich eines Moduls). Einen Bereich anlegen, umbenennen, verschieben oder löschen und Rechte auf einem Bereich vergeben darf nur der <strong>Super-User</strong>; Bereiche, die ein Modul angelegt hat, sind gesperrt. Ein durchgestrichener Ordner ist <strong>inaktiv</strong>: was darin liegt, wird nicht ausgeliefert.</p>
-<p>Du siehst nur, was dir freigegeben ist: auch ein Admin braucht ein Recht (Lesen, Schreiben, Verwalten) auf dem Ordner — nur der Super-User sieht alles. Ein Ordner, in dem du nichts lesen darfst, erscheint nur als Weg zu einem freigegebenen Unterordner.</p>
+<p>Du siehst nur, was dir freigegeben ist: auch ein Admin braucht ein Recht (Lesen, Schreiben, Verwalten) auf dem Ordner, nur der Super-User sieht alles. Ein Ordner, in dem du nichts lesen darfst, erscheint nur als Weg zu einem freigegebenen Unterordner.</p>
 
 <h3>Werkzeuge über der Liste</h3>
 <ul>
@@ -24,11 +24,11 @@
 </ul>
 
 <h3>Menü einer Zeile (⋮)</h3>
-<p>Jeder Ordner und jede Datei hat ein <strong>⋮</strong>: der Schalter <strong>Aktiv</strong> (ausgeliefert / sichtbar), die geltende Auslieferung (eine öffentliche gilt geerbt für alles darunter, solange kein Unterordner es enger setzt), <strong>Bearbeiten</strong>, <strong>Verschieben</strong>, <strong>Löschen</strong>. Bei einem Ordner zusätzlich <strong>Neuer Unterordner</strong> (beim Drive selbst: <strong>Neuer Bereich</strong>, nur Super-User) und <strong>Datei hochladen</strong>, bei einer Datei <strong>Öffnen</strong>, <strong>Download</strong> und — nur wenn sie öffentlich ist — <strong>Pfad kopieren</strong> (die Web-Adresse unter <code>/media/…</code>, z.B. für einen Link auf der Website).</p>
+<p>Jeder Ordner und jede Datei hat ein <strong>⋮</strong>: der Schalter <strong>Aktiv</strong> (ausgeliefert / sichtbar), die geltende Auslieferung (eine öffentliche gilt geerbt für alles darunter, solange kein Unterordner es enger setzt), <strong>Bearbeiten</strong>, <strong>Verschieben</strong>, <strong>Löschen</strong>. Bei einem Ordner zusätzlich <strong>Neuer Unterordner</strong> (beim Drive selbst: <strong>Neuer Bereich</strong>, nur Super-User) und <strong>Datei hochladen</strong>, bei einer Datei <strong>Öffnen</strong>, <strong>Download</strong> und, nur wenn sie öffentlich ist, <strong>Pfad kopieren</strong> (die Web-Adresse unter <code>/media/…</code>, z.B. für einen Link auf der Website).</p>
 <p>Die Reihenfolge der Dateien in einem Ordner ist von Hand: eine Zeile an die gewünschte Stelle ziehen. Diese Reihenfolge gilt auch auf der Website (z.B. für einen Slider oder eine Galerie).</p>
 
 <h3>Dateien hochladen</h3>
-<p>Im Fenster «Dateien hochladen» den <strong>Zielordner</strong> wählen und eine oder mehrere Dateien hineinziehen oder auswählen. Gibt es noch keinen Ordner, zuerst einen anlegen. Grosse Dateien werden automatisch in Stücken übertragen. Erlaubt sind Bilder, Videos, Audio, PDF, Word, Excel, Text und ZIP-Archive (dazu, was die Installation zusätzlich freigegeben hat); was der Server am Inhalt nicht als erlaubte Art erkennt, wird abgewiesen. Liefert der Zielordner öffentlich aus, steht das als Warnung im Fenster — die Datei ist dann sofort im Web abrufbar.</p>
+<p>Im Fenster «Dateien hochladen» den <strong>Zielordner</strong> wählen und eine oder mehrere Dateien hineinziehen oder auswählen. Gibt es noch keinen Ordner, zuerst einen anlegen. Grosse Dateien werden automatisch in Stücken übertragen. Erlaubt sind Bilder, Videos, Audio, PDF, Word, Excel, Text und ZIP-Archive (dazu, was die Installation zusätzlich freigegeben hat); was der Server am Inhalt nicht als erlaubte Art erkennt, wird abgewiesen. Liefert der Zielordner öffentlich aus, steht das als Warnung im Fenster: Die Datei ist dann sofort im Web abrufbar.</p>
 <section data-help-field="folder_id">
 <h4>Zielordner</h4>
 <p>Der Ordner, in den die Dateien kommen; vorgewählt ist der geöffnete. Seine Auslieferung und sein Bildprofil gelten für die neuen Dateien.</p>
@@ -48,16 +48,16 @@
 <p>Das Kästchen an einer Zeile wählt die Datei aus; darauf erscheint eine Leiste mit Anzahl, <strong>Alle</strong>, <strong>Keine</strong>, <strong>Verschieben</strong> und <strong>Löschen</strong> (höchstens 500 Dateien, nur Dateien, keine Ordner). Dateien, für die dir das Recht fehlt, werden übersprungen und in der Meldung genannt.</p>
 
 <h3>Löschen und Papierkorb</h3>
-<p><strong>Löschen</strong> legt eine Datei in den <strong>Papierkorb</strong> — sie wird ab sofort nicht mehr ausgeliefert, bleibt aber erhalten (Aufbewahrung).</p>
+<p><strong>Löschen</strong> legt eine Datei in den <strong>Papierkorb</strong>. Sie wird ab sofort nicht mehr ausgeliefert, bleibt aber erhalten (Aufbewahrung).</p>
 <p>Der <strong>Papierkorb</strong> ist eine Liste in einem Fenster: Name, Ordner, Datum der Löschung, Grösse; zuletzt Gelöschtes steht oben. Ein Klick auf einen Wert sucht in dieser Spalte (beim Datum ein Tag, ein Monat oder ein Jahr: <code>20.12.2026</code>, <code>12.2026</code>, <code>2026</code>), ein Klick auf den Titel sortiert, <strong>Zurücksetzen</strong> hebt beides auf. Ein Strich beim Ordner heisst: den Ordner gibt es nicht mehr, oder du darfst ihn nicht sehen.</p>
-<p>Das <strong>⋮</strong> links in der Zeile: <strong>Wiederherstellen</strong> legt die Datei in ihren Ordner zurück (gibt es den Ordner nicht mehr, geht das nicht), <strong>Endgültig löschen</strong> entfernt Datei und Eintrag unwiderruflich. <strong>Papierkorb leeren …</strong> löscht nach einer Bestätigung alles endgültig, was du löschen darfst — immer den ganzen Papierkorb, auch wenn die Liste gerade nur gesuchte Dateien zeigt.</p>
+<p>Das <strong>⋮</strong> links in der Zeile: <strong>Wiederherstellen</strong> legt die Datei in ihren Ordner zurück (gibt es den Ordner nicht mehr, geht das nicht), <strong>Endgültig löschen</strong> entfernt Datei und Eintrag unwiderruflich. <strong>Papierkorb leeren …</strong> löscht nach einer Bestätigung alles endgültig, was du löschen darfst, immer den ganzen Papierkorb, auch wenn die Liste gerade nur gesuchte Dateien zeigt.</p>
 <p>Eine Datei mit laufender <strong>Aufbewahrungsfrist</strong> bleibt im Papierkorb, bis die Frist abgelaufen ist (die Frist gilt bis und mit ihrem letzten Tag; die Meldung nennt das Datum). So eine Frist setzt ein Modul, zum Beispiel für das Foto eines verbuchten Belegs: 10 Jahre ab Ende des Geschäftsjahrs. Löschen in den Papierkorb und Wiederherstellen gehen auch während der Frist.</p>
 
 <h3>Öffentlich, geschützt, versiegelt</h3>
 <ul>
-    <li><strong>Öffentlich</strong> — für alle ohne Login abrufbar unter <code>/media/…</code> (Bilder der Website). Gilt für alles darunter, solange ein Unterordner nichts anderes sagt.</li>
-    <li><strong>Geschützt</strong> — nur mit Login und Leserecht. Das ist der Normalfall.</li>
-    <li><strong>Versiegelt</strong> — nie öffentlich; auch kein Unterordner darunter kann öffentlich werden.</li>
+    <li><strong>Öffentlich</strong>: für alle ohne Login abrufbar unter <code>/media/…</code> (Bilder der Website). Gilt für alles darunter, solange ein Unterordner nichts anderes sagt.</li>
+    <li><strong>Geschützt</strong>: nur mit Login und Leserecht. Das ist der Normalfall.</li>
+    <li><strong>Versiegelt</strong>: nie öffentlich; auch kein Unterordner darunter kann öffentlich werden.</li>
 </ul>
 <p>Ohne eigene Einstellung erbt ein Ordner oder eine Datei den Modus vom Ordner darüber; das Menü ⋮ zeigt, was tatsächlich gilt. Den Modus und die Rechte änderst du mit <strong>Bearbeiten</strong>.</p>
 
@@ -65,4 +65,4 @@
 <p><strong>Öffnen</strong> spielt Video und Audio im Browser ab. Formate, die ein Browser nicht abspielen kann (z.B. WMV, AVI, MKV), zeigen einen Hinweis und einen Download. Grosse Dateien kommen beim <strong>Download</strong> in Stücken herunter; der Fortschritt steht im Meldungsbereich.</p>
 
 <h3>Noch nicht verfügbar</h3>
-<p>Mehrere Dateien als <strong>ZIP herunterladen</strong> gibt es in der Ablage noch nicht, ebenso <strong>Freigabe-Links</strong> für Personen ohne Login und das Senden einer Datei <strong>per E-Mail</strong> aus der Ablage — folgt.</p>
+<p>Mehrere Dateien als <strong>ZIP herunterladen</strong> gibt es in der Ablage noch nicht, ebenso <strong>Freigabe-Links</strong> für Personen ohne Login und das Senden einer Datei <strong>per E-Mail</strong> aus der Ablage. Das folgt.</p>

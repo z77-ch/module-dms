@@ -30,7 +30,7 @@ ob_start();
     <div class="be-form__field" data-z77-field-wrapper>
         <label for="dms-upload-folder">Zielordner</label>
         <?php if ($folderOptions === []): ?>
-        <p class="be-form__hint">Es gibt noch keinen Ordner — bitte zuerst einen Ordner anlegen.</p>
+        <p class="be-form__hint">Es gibt noch keinen Ordner. Bitte zuerst einen Ordner anlegen.</p>
         <?php else: ?>
         <?= $this->partial('partials/folderField', ['selectId' => 'dms-upload-folder', 'nodes' => $folderOptions, 'selected' => $folderId], 'Z77\\Module\\Dms') ?>
         <?php endif; ?>
@@ -57,7 +57,7 @@ $fields = (string) ob_get_clean();
           // every upload is world-readable via /media (ADR-017 inheritance). ?>
     <p class="be-form__hint be-form__hint--warn">
         <strong>Zielordner liefert öffentlich aus.</strong> Was hier landet, ist ohne
-        Anmeldung über <code>/media</code> erreichbar — auch für Suchmaschinen.
+        Anmeldung über <code>/media</code> erreichbar, auch für Suchmaschinen.
     </p>
     <?php endif; ?>
 

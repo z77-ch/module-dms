@@ -40,14 +40,14 @@ final class ContentDocuments implements DocumentReferences
         $docs = DocumentService::create();
         $doc  = $docs->get($id);
         if (!$doc instanceof Document || !Authz::create()->allows('document', $id, 'read')) {
-            return 'nennt kein Dokument, das es gibt (Nr. ' . $id . ') — bitte neu wählen.';
+            return 'nennt kein Dokument, das es gibt (Nr. ' . $id . '). Bitte neu wählen.';
         }
         $accept = is_string($field['accept'] ?? null) ? $field['accept'] : '';
         if (!MediaField::accepts($accept, $doc->getKind())) {
-            return 'Nr. ' . $id . ' ist ' . ($accept === 'image' ? 'kein Bild' : 'nicht von der passenden Art') . ' — bitte neu wählen.';
+            return 'Nr. ' . $id . ' ist ' . ($accept === 'image' ? 'kein Bild' : 'nicht von der passenden Art') . '. Bitte neu wählen.';
         }
         if (($field['public'] ?? true) !== false && ($why = MediaField::publicRefusal($doc, $docs)) !== null) {
-            return 'Nr. ' . $id . ': ' . $why . ' — hier sind nur öffentlich ausgelieferte Dokumente wählbar.';
+            return 'Nr. ' . $id . ': ' . $why . '. Hier sind nur öffentlich ausgelieferte Dokumente wählbar.';
         }
 
         return null;

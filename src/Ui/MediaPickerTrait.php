@@ -160,10 +160,10 @@ trait MediaPickerTrait
         $back    = MediaField::url($pickUrl, $keep + ['folder' => (int) $request->getPostParameter('folder')]);
 
         if ($doc === null || !MediaField::accepts($state['accept'], $doc->getKind()) || !$this->pickWithin($doc->getFolderId(), $rootId)) {
-            return $this->pickRefuse($fetch, 'Dieses Dokument gibt es hier nicht (mehr) — bitte neu wählen.', $back);
+            return $this->pickRefuse($fetch, 'Dieses Dokument gibt es hier nicht (mehr). Bitte neu wählen.', $back);
         }
         if ($state['public'] && ($why = MediaField::publicRefusal($doc, $this->docService())) !== null) {
-            return $this->pickRefuse($fetch, $why . ' — hier sind nur öffentlich ausgelieferte Dokumente wählbar.', $back);
+            return $this->pickRefuse($fetch, $why . '. Hier sind nur öffentlich ausgelieferte Dokumente wählbar.', $back);
         }
         if (!$fetch) {
             // Without the script the form behind cannot be filled from here: the number is shown.
@@ -172,7 +172,7 @@ trait MediaPickerTrait
             return $this->redirect($back, 303);
         }
         if ($state['target'] === '') {
-            return $this->fetchError('Kein Feld zum Füllen — die Auswahl wurde ohne Feld geöffnet.');
+            return $this->fetchError('Kein Feld zum Füllen: Die Auswahl wurde ohne Feld geöffnet.');
         }
 
         // This window closes first (its context), then the field in the ORIGIN takes the value —
@@ -374,13 +374,13 @@ trait MediaPickerTrait
     private function pickUploadRefusal(Folder $folder, bool $public): ?string
     {
         if ($folder->getParentId() === null) {
-            return 'In den obersten Ordner kann nichts hochgeladen werden — bitte einen Unterordner wählen.';
+            return 'In den obersten Ordner kann nichts hochgeladen werden. Bitte einen Unterordner wählen.';
         }
         if (!Authz::create()->allows('folder', (int) $folder->getId(), 'write')) {
             return 'In diesen Ordner darfst du nichts hochladen.';
         }
         if ($public && $this->docService()->effectiveFolderDeliveryMode($folder) !== 'public') {
-            return 'Dieser Ordner liefert nicht öffentlich aus — hochladen nur in einen öffentlichen Ordner. '
+            return 'Dieser Ordner liefert nicht öffentlich aus. Hochladen nur in einen öffentlichen Ordner. '
                 . 'Einen Ordner öffentlich stellen geht im Drive (Bearbeiten → Auslieferung).';
         }
 

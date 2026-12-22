@@ -44,9 +44,9 @@
 $rightsList = ['read' => 'Lesen', 'write' => 'Schreiben', 'manage' => 'Verwalten'];
 $modes = [
     ''          => 'Geerbt (vom übergeordneten Ordner)',
-    'protected' => 'Geschützt — nur mit Login + Berechtigung',
-    'public'    => 'Öffentlich — für alle abrufbar',
-    'sealed'    => 'Versiegelt — verlässt nie den Tresor',
+    'protected' => 'Geschützt: nur mit Login + Berechtigung',
+    'public'    => 'Öffentlich: für alle abrufbar',
+    'sealed'    => 'Versiegelt: verlässt nie den Tresor',
 ];
 $own       = $ownMode ?? '';
 $nameField = $type === 'folder' ? 'name' : 'display_name';
@@ -54,7 +54,7 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
 ?>
 <div class="dms-edit">
     <div class="be-modal__header">
-        <h2 class="be-modal__title"><?= $type === 'folder' ? 'Ordner' : 'Dokument' ?> bearbeiten — «<?= e($name) ?>»</h2>
+        <h2 class="be-modal__title"><?= $type === 'folder' ? 'Ordner' : 'Dokument' ?> bearbeiten: «<?= e($name) ?>»</h2>
     </div>
     <?= $this->partial('partials/modalActions', ['submit' => 'Speichern', 'submitAttrs' => ['form' => $formId]], 'Z77\\Shared') ?>
     <div class="be-modal__body">
@@ -68,7 +68,7 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
                     <input type="hidden" name="<?= e($nameField) ?>" value="<?= e($name) ?>">
                     <input type="text" value="<?= e($name) ?>" disabled>
                     <p class="be-form__hint">
-                        Der Name ist gesperrt (System-Ordner oder Bereichs-Verwaltung — nur Super-User).
+                        Der Name ist gesperrt (System-Ordner oder Bereichs-Verwaltung, nur Super-User).
                     </p>
                     <?php else: ?>
                     <input type="text" name="<?= e($nameField) ?>" value="<?= e($name) ?>" required autocomplete="off" autofocus>
@@ -89,7 +89,7 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
                 </div>
                 <?php elseif ($type === 'folder' && $key !== null): ?>
                 <p class="be-form__hint">
-                    Key: <code><?= e($key) ?></code> (fest — Modul-Adresse)
+                    Key: <code><?= e($key) ?></code> (fest, Modul-Adresse)
                 </p>
                 <?php endif; ?>
 
@@ -97,7 +97,7 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
                 <div class="be-form__field" data-z77-field-wrapper>
                     <label>Bildprofil</label>
                     <select name="profile">
-                        <option value="">Geerbt / keines<?= ($ownProfile ?? null) === null && ($effectiveProfile ?? null) !== null ? ' — effektiv: ' . e($effectiveProfile) : '' ?></option>
+                        <option value="">Geerbt / keines<?= ($ownProfile ?? null) === null && ($effectiveProfile ?? null) !== null ? ', effektiv: ' . e($effectiveProfile) : '' ?></option>
                         <?php foreach (($profileOptions ?? []) as $p): ?>
                         <option value="<?= e($p) ?>"<?= ($ownProfile ?? null) === $p ? ' selected' : '' ?>><?= e($p) ?></option>
                         <?php endforeach; ?>
@@ -129,7 +129,7 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
             <p class="be-form__hint">Effektiv aktuell: <?= e($effectiveMode) ?></p>
             <?php if ($sealedAbove): ?>
             <div class="be-modal__alert be-modal__alert--error">
-                Ein übergeordneter Ordner ist <strong>versiegelt</strong> — offenere Modi sind gesperrt.
+                Ein übergeordneter Ordner ist <strong>versiegelt</strong>. Offenere Modi sind gesperrt.
             </div>
             <?php endif; ?>
             <div class="be-form__stack">
@@ -154,7 +154,7 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
            the delivery under /media — said so (owner 2026-11-15, DMS-ACL-HINT-001). */ ?>
         <?php if ($effectiveMode === 'public'): ?>
         <div class="be-modal__alert">
-            Über /media/… kann jeder die Dateien abrufen — in der Ablage gelten trotzdem diese Regeln.
+            Über /media/… kann jeder die Dateien abrufen. In der Ablage gelten trotzdem diese Regeln.
             Super-User/Besitzer haben immer Zugriff.
         </div>
         <?php endif; ?>
@@ -166,7 +166,7 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
             <?php else: foreach ($aces as $a): ?>
             <div class="be-modal__row dms-acl__row">
                 <span class="be-modal__row-main"><?= $a['subjectType'] === 'role' ? 'Rolle' : 'Benutzer' ?>:
-                    <strong><?= e($a['subjectId']) ?></strong> — <?= e($rightsList[$a['rights']] ?? $a['rights']) ?></span>
+                    <strong><?= e($a['subjectId']) ?></strong>, <?= e($rightsList[$a['rights']] ?? $a['rights']) ?></span>
                 <form data-fetch-post>
                     <input type="hidden" name="entity_csrf" value="<?= e($entityCsrf) ?>">
                     <input type="hidden" name="op"           value="revoke">

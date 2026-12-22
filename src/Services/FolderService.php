@@ -188,7 +188,7 @@ final class FolderService
         if ($key !== null) {
             foreach ($this->folders->findAll() as $other) {
                 if ($other->getId() !== $id && $other->getKey() === $key) {
-                    throw new \InvalidArgumentException("Der Key '{$key}' wird bereits verwendet — er muss eindeutig sein.");
+                    throw new \InvalidArgumentException("Der Key '{$key}' wird bereits verwendet. Er muss eindeutig sein.");
                 }
             }
         }

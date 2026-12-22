@@ -31,7 +31,7 @@ $ctx = '&folder=' . ($selectedFolderId ?? '') . '&doc=' . ($selectedDoc ?? '');
   </button>
   <?php if (empty($files)): ?>
     <div class="dms-filelist__empty"><?= $selectedFolderId === null
-        ? 'Wähle links einen Ordner — oder lege oben einen an.'
+        ? 'Wähle links einen Ordner oder lege oben einen an.'
         : 'Keine Dokumente in diesem Ordner. Über «Hochladen» eine Datei ablegen.' ?></div>
   <?php else: ?>
   <?php /* Bulk selection (v1: documents only, delete + move). Modal URLs are server-built;

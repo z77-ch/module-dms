@@ -37,7 +37,7 @@ $delUrl  = $type === 'folder' ? $drive . 'folder-confirm-delete?id=' . $id : $dr
 // [label, sentence, warns] — a public delivery warns (`.be-menu__note--warn`).
 $deliveryInfo = [
     'public'    => ['Öffentlich', 'Inhalte sind ohne Anmeldung über /media erreichbar.', true],
-    'protected' => ['Geschützt',  'Nur mit Leserecht — nichts wird öffentlich ausgeliefert.', false],
+    'protected' => ['Geschützt',  'Nur mit Leserecht, nichts wird öffentlich ausgeliefert.', false],
     'sealed'    => ['Versiegelt', 'Auslieferung für den ganzen Teilbaum gesperrt.', false],
 ][$delivery] ?? null;
 
@@ -51,7 +51,7 @@ $chunkAttr = !empty($chunk)
 
 $ic = fn(string $name) => '<svg class="be-icon" width="15" height="15" aria-hidden="true"><use href="#' . $name . '"/></svg>';
 ?>
-<div class="be-menu" role="menu" aria-label="Aktionen — «<?= e($name) ?>»">
+<div class="be-menu" role="menu" aria-label="Aktionen: «<?= e($name) ?>»">
     <?php /* The Drive root has no switch and no move / delete — why is the list help's (backend-screen.md §5). */ ?>
     <?php if (!$isDriveRoot): ?>
     <div class="be-menu__switch" role="none">
@@ -65,7 +65,7 @@ $ic = fn(string $name) => '<svg class="be-icon" width="15" height="15" aria-hidd
 
     <?php if ($deliveryInfo !== null): ?>
     <p class="be-menu__note<?= $deliveryInfo[2] ? ' be-menu__note--warn' : '' ?>">
-        <strong>Auslieferung: <?= e($deliveryInfo[0]) ?></strong> — <?= e($deliveryInfo[1]) ?>
+        <strong>Auslieferung: <?= e($deliveryInfo[0]) ?>.</strong> <?= e($deliveryInfo[1]) ?>
     </p>
     <?php endif; ?>
 

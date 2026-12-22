@@ -24,7 +24,7 @@ final class TrashListing
     public const LIMIT = 50;
 
     /** The folder cell of a document whose folder is gone or may not be read. */
-    public const NO_FOLDER = '—';
+    public const NO_FOLDER = '–';
 
     public static function definition(): ListDefinition
     {

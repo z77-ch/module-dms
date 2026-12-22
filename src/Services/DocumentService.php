@@ -1068,7 +1068,7 @@ final class DocumentService
         }
         $folderId = $doc->getFolderId();
         if ($folderId === null || !$this->folders->find($folderId) instanceof Folder) {
-            throw new \RuntimeException('Der ursprüngliche Ordner existiert nicht mehr — Wiederherstellen nicht möglich.');
+            throw new \RuntimeException('Der ursprüngliche Ordner existiert nicht mehr. Wiederherstellen nicht möglich.');
         }
 
         $doc->setDeletedAt(null);
@@ -1095,7 +1095,7 @@ final class DocumentService
         }
         $until = $doc->getRetentionUntil();
         if ($doc->isRetained()) {
-            throw new \RuntimeException("Aufbewahrungsfrist läuft noch (bis {$until}) — endgültiges Löschen gesperrt.");
+            throw new \RuntimeException("Aufbewahrungsfrist läuft noch (bis {$until}): endgültiges Löschen gesperrt.");
         }
 
         $this->invalidateMaterialized($doc); // normally gone since the soft-delete; cheap safety

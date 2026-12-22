@@ -13,7 +13,7 @@
  */
 $ic = static fn(string $name): string => '<svg class="be-icon" width="15" height="15" aria-hidden="true"><use href="#' . $name . '"/></svg>';
 ?>
-<div class="be-menu" role="menu" aria-label="Aktionen — «<?= e($name) ?>»">
+<div class="be-menu" role="menu" aria-label="Aktionen: «<?= e($name) ?>»">
     <form class="be-menu__form" role="none" data-fetch-post="<?= e($postUrl) ?>">
         <input type="hidden" name="entity_csrf" value="<?= e($entityCsrf) ?>">
         <input type="hidden" name="op"          value="restore">

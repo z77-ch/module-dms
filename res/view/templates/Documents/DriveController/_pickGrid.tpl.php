@@ -56,7 +56,7 @@ $searched = $list->isActive();
         <button type="submit" form="<?= e($formId) ?>" name="doc" value="<?= (int) $item['id'] ?>"
                 class="dms-pick__item<?= $item['choosable'] ? '' : ' is-disabled' ?><?= $isFresh ? ' is-fresh' : '' ?>"
                 <?= $item['choosable'] ? '' : 'disabled' ?>
-                title="<?= e($item['name'] . ($item['reason'] !== null ? ' — ' . $item['reason'] : '')) ?>"
+                title="<?= e($item['name'] . ($item['reason'] !== null ? ': ' . $item['reason'] : '')) ?>"
                 <?= $isFresh ? 'data-dms-pick-fresh' : '' ?>>
             <span class="dms-pick__thumb">
                 <?php if ($item['thumbUrl'] !== null): ?>

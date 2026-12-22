@@ -188,7 +188,7 @@ final class ZipBundleService
     /** The framework's own mails. `zipMail` in dmsConfig replaces any field, see {@see mailSettings()}. */
     private const MAIL_DEFAULTS = [
         'url'                  => self::DRIVE_VIEW_ROUTE,
-        // Subjects are dictionary keys (res/i18n, ADR-056) — «ZIP-Download bereit — {absender}».
+        // Subjects are dictionary keys (res/i18n, ADR-056) — «ZIP-Download bereit · {absender}».
         self::MAIL_KIND_READY  => ['subject' => 'dms.mail.zipReady.subject', 'template' => 'emails/zipReady', 'namespace' => self::NAMESPACE],
         self::MAIL_KIND_FAILED => ['subject' => 'dms.mail.zipFailed.subject', 'template' => 'emails/zipFailed', 'namespace' => self::NAMESPACE],
     ];
@@ -447,12 +447,16 @@ final class ZipBundleService
         }
     }
 
-    /** `{absender}` in a subject; without a sender the placeholder goes with the dash before it. */
+    /**
+     * `{absender}` in a subject; without a sender the placeholder goes with the separator before it —
+     * « · » since 2026-12-22, and the «—», «–», «-» or «,» an installation's own `zipMail` subject may
+     * still carry.
+     */
     private static function subjectWithSender(string $subject, string $sender): string
     {
         $sender = trim((string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', $sender));
         if ($sender === '') {
-            return trim((string) preg_replace('/\s*[—–-]?\s*\{absender\}/u', '', $subject));
+            return trim((string) preg_replace('/\s*[·—–,-]?\s*\{absender\}/u', '', $subject));
         }
 
         return str_replace('{absender}', $sender, $subject);

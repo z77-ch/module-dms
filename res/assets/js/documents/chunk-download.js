@@ -57,7 +57,7 @@
     var SW_ACTIVE_MS  = 10000;   // registration + activation
     var SW_PING_MS    = 10000;   // keep the worker alive while it streams
     var FRAME_LINGER  = 30000;   // the hidden frame stays a while after the end
-    var CHANGED       = 'Die Datei wurde während des Downloads geändert — bitte neu starten.';
+    var CHANGED       = 'Die Datei wurde während des Downloads geändert. Bitte neu starten.';
 
     function noop() {}
 
@@ -152,7 +152,7 @@
     /** Why a piece was refused, for the user; transient answers are retried. */
     function statusError(r) {
         if (r.redirected || r.status === 401 || r.status === 403) {
-            return error(tr('dms.js.download.noAccess', 'Kein Zugriff oder Sitzung abgelaufen — bitte neu anmelden.'), true);
+            return error(tr('dms.js.download.noAccess', 'Kein Zugriff oder Sitzung abgelaufen. Bitte neu anmelden.'), true);
         }
         if (r.status === 429 || r.status >= 500) return error(tr('dms.js.serverError', 'Server-Fehler ({$status})', { status: r.status }), false);
         if (r.status === 200) return error(tr('dms.js.download.noRanges', 'Der Server liefert diese Datei nicht in Teilstücken.'), true);

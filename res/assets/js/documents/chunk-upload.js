@@ -289,7 +289,7 @@ window.Z77ChunkUpload = (function () {
                 }
                 var err = failure(r);
                 if (r.status === 0) {
-                    err.message = tr('dms.js.upload.finishLost', 'Verbindung beim Abschliessen unterbrochen — bitte prüfen, ob die Datei angekommen ist.');
+                    err.message = tr('dms.js.upload.finishLost', 'Verbindung beim Abschliessen unterbrochen. Bitte prüfen, ob die Datei angekommen ist.');
                     err.gone = true;          // do not abort: the server may have stored it
                 }
                 throw err;
