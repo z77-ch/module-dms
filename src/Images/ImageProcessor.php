@@ -16,9 +16,14 @@ namespace Z77\Module\Dms\Images;
 interface ImageProcessor
 {
     /**
+     * `$orientation` is the source's EXIF Orientation (1..8, read by the caller from the stored
+     * original, `Metadata\ExifOrientation`): the pixels are turned and mirrored to display
+     * orientation before the derivatives are cut, so every variant shows the picture upright and
+     * its `w`/`h` are display dimensions (ADR-016 addendum 2026-12-26). 1 = as stored.
+     *
      * @param VariantSpec[] $specs
      * @return array<string, ProcessedVariant> keyed by variant name; a spec is skipped
      *         (absent from the result) only if the source cannot be decoded.
      */
-    public function generate(string $bytes, string $sourceExt, array $specs): array;
+    public function generate(string $bytes, string $sourceExt, array $specs, int $orientation = 1): array;
 }

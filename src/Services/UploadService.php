@@ -263,7 +263,12 @@ final class UploadService
             return $this->replaceExisting($existing, $file, $request, $checksum, $isHttpUpload);
         }
 
-        return $this->saveService->saveFromUpload($file, $request, $checksum, $isHttpUpload);
+        $doc = $this->saveService->saveFromUpload($file, $request, $checksum, $isHttpUpload);
+        // An image landing in a public folder gets its public copy now, not at the first visit
+        // (ADR-016 addendum 2026-12-26); best effort, never fails the upload.
+        DocumentService::create()->ensurePublicOriginal($doc);
+
+        return $doc;
     }
 
     /**
@@ -312,7 +317,11 @@ final class UploadService
         // bytes (the web server ignores the `?v=` token), so drop it before the bytes change.
         $docs->invalidateMaterialized($existing);
 
-        return $this->saveService->replaceFromUpload($existing, $file, $request, $checksum, $isHttpUpload);
+        $doc = $this->saveService->replaceFromUpload($existing, $file, $request, $checksum, $isHttpUpload);
+        // The replace removed the old public copy with the blob directory; the new one now.
+        $docs->ensurePublicOriginal($doc);
+
+        return $doc;
     }
 
     /**

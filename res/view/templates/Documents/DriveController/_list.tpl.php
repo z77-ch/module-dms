@@ -74,6 +74,7 @@ $ctx = '&folder=' . ($selectedFolderId ?? '') . '&doc=' . ($selectedDoc ?? '');
         <div class="dms-file__meta">
           <span><?= e($f['ext']) ?></span><span class="dms-file__meta-sep">·</span><span><?= e($f['size']) ?></span>
           <?php if ($f['dimensions'] !== null): ?><span class="dms-file__meta-sep">·</span><span><?= e($f['dimensions']) ?></span><?php endif; ?>
+          <?php if (($f['publicHint'] ?? null) !== null): /* public image without a public copy (ADR-016 addendum 2026-12-26) */ ?><span class="dms-file__meta-sep">·</span><span><?= e($f['publicHint']) ?></span><?php endif; ?>
         </div>
       </a>
       <span class="dms-file__badge dms-file__badge--<?= e($f['deliveryMode']) ?>"><?= e(ucfirst($f['deliveryMode'])) ?></span>

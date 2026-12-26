@@ -7,7 +7,7 @@ namespace Z77\Module\Dms\Images;
  * built from a module's `imageProfilesConfig.inc.php`. The {@see $name} doubles as the
  * blob variant name, so it is constrained to the same charset the blob store accepts
  * ({@see \Z77\Module\Dms\Blob\BlobStorage}) — a profile typo can never produce an
- * unstorable variant.
+ * unstorable variant. `orig` and `orig-…` are reserved for the original and its public copy.
  *
  * `width` is mandatory (the responsive `srcset` width). `height` is optional: with only
  * a width the image is scaled proportionally; with both, {@see $fit} decides between
@@ -37,6 +37,12 @@ final class VariantSpec
     ) {
         if (!preg_match('/^[a-z0-9_-]+$/i', $name)) {
             throw new \InvalidArgumentException("VariantSpec: invalid variant name '{$name}'.");
+        }
+        // `orig` and `orig-…` are the store's own blobs: the original and its public copy
+        // (DocumentService::publicOriginalPath(), ADR-016 addendum 2026-12-26). A variant of that
+        // name would overwrite them.
+        if (preg_match('/^orig(-|$)/i', $name)) {
+            throw new \InvalidArgumentException("VariantSpec: the variant name '{$name}' is reserved (orig, orig-…).");
         }
         if ($width <= 0) {
             throw new \InvalidArgumentException("VariantSpec '{$name}': width must be positive, got {$width}.");

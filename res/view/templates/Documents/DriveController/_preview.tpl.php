@@ -40,6 +40,9 @@ $chunkAttr = $chunk !== null
           <span class="dms-preview__meta-key">Dimension</span><span class="dms-preview__meta-value"><?= e($preview['dimensions']) ?></span>
           <?php endif; ?>
           <span class="dms-preview__meta-key">Modus</span><span class="dms-preview__meta-value"><?= e($preview['deliveryMode']) ?></span>
+          <?php if (($preview['publicHint'] ?? null) !== null): /* ADR-016 addendum 2026-12-26 */ ?>
+          <span class="dms-preview__meta-key">Web</span><span class="dms-preview__meta-value"><?= e($preview['publicHint']) ?></span>
+          <?php endif; ?>
           <span class="dms-preview__meta-key">Aktiv</span><span class="dms-preview__meta-value"><?= $preview['active'] ? 'ja' : 'nein' ?></span>
         </div>
         <div class="dms-preview__actions">

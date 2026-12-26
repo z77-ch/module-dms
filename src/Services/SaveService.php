@@ -9,6 +9,7 @@ use Z77\Persistence\Resolver\UnifiedEntityManager;
 use Z77\Module\Dms\Images\GdImageProcessor;
 use Z77\Module\Dms\Images\ImageProcessor;
 use Z77\Module\Dms\Images\ImageProfileRegistry;
+use Z77\Module\Dms\Images\Metadata\ExifOrientation;
 use Z77\Module\Dms\Images\UploadTypes;
 use Z77\Module\Dms\Entities\Document;
 use Z77\Module\Dms\ValueObjects\ActivityEvent;
@@ -25,6 +26,13 @@ use Z77\Shared\ValueObjects\UploadedFile;
  * the original (and any image derivatives) are written under that `id`, then the record
  * is persisted again with the resulting `variants` map. Uploads are infrequent, so the
  * second flush is a non-issue.
+ *
+ * **Orientation** (ADR-016 addendum 2026-12-26): a camera may store a portrait photo landscape
+ * and say so in the EXIF Orientation tag. Once the original is in the store, the tag is read
+ * ({@see orientationOf()}); the variants are cut from the turned pixels and the document's
+ * `width`/`height` are the DISPLAY dimensions (swapped for Orientation 5 to 8), so variants,
+ * document and the public copy of the original agree (`MediaBlockRenderer`'s proportion check).
+ * The stored original itself is never changed.
  *
  * Not a DI singleton (placement decision B): the consumer builds it once via
  * {@see create()}; the constructor stays explicit for isolated testing.
@@ -110,8 +118,10 @@ final class SaveService
         $this->blob->put($id, BlobStorage::ORIGINAL, $ext, $bytes);
 
         if ($kind->hasImageVariants()) {
-            $variants = $this->generateVariants($id, $ext, $bytes, $req);
-            if ($variants !== []) {
+            $orientation = $this->orientationOf($id, $ext, $req->mimeType);
+            $turned      = $this->orientDimensions($doc, $orientation);
+            $variants    = $this->generateVariants($id, $ext, $bytes, $req, $orientation);
+            if ($variants !== [] || $turned) {
                 $doc->setVariants($variants);
                 $doc->setUpdatedAt(gmdate('c'));
                 $this->em->persist($doc);
@@ -198,9 +208,12 @@ final class SaveService
 
         // Phase 3: derivatives.
         if ($kind->hasImageVariants()) {
-            // Image original — read the small original back from the blob and run GD.
-            $variants = $this->variantsFromStoredOriginal($id, $ext, $req);
-            if ($variants !== []) {
+            // Image original — read the small original back from the blob and run GD, turned
+            // to display orientation; the dimensions follow.
+            $orientation = $this->orientationOf($id, $ext, $req->mimeType);
+            $turned      = $this->orientDimensions($doc, $orientation);
+            $variants    = $this->variantsFromStoredOriginal($id, $ext, $req, $orientation);
+            if ($variants !== [] || $turned) {
                 $doc->setVariants($variants);
                 $doc->setUpdatedAt(gmdate('c'));
                 $this->em->persist($doc);
@@ -268,9 +281,14 @@ final class SaveService
         // TODO poster on overwrite (P4): a re-uploaded video drops its old poster variants and
         // gets none back here. Applying `$req->posterBytes` on the overwrite path is optional
         // for the first cut — wire it the same way as `saveFromUpload` when needed.
-        $variants = $kind->hasImageVariants()
-            ? $this->variantsFromStoredOriginal($id, $ext, $req)
-            : [];
+        $variants = [];
+        if ($kind->hasImageVariants()) {
+            $orientation = $this->orientationOf($id, $ext, $req->mimeType);
+            if ($w !== null && $h !== null) {
+                [$w, $h] = GdImageProcessor::orientedSize($w, $h, $orientation);
+            }
+            $variants = $this->variantsFromStoredOriginal($id, $ext, $req, $orientation);
+        }
 
         $doc->setMimeType($req->mimeType);
         $doc->setKind($kind->value);
@@ -295,7 +313,7 @@ final class SaveService
      *
      * @return array<string, array{w:int,h:int,bytes:int}>
      */
-    private function variantsFromStoredOriginal(int $id, string $ext, SaveRequest $req): array
+    private function variantsFromStoredOriginal(int $id, string $ext, SaveRequest $req, int $orientation = 1): array
     {
         $path = $this->blob->path($id, BlobStorage::ORIGINAL, $ext);
         if ($path === null) {
@@ -306,7 +324,7 @@ final class SaveService
             return [];
         }
 
-        return $this->generateVariants($id, $ext, $bytes, $req);
+        return $this->generateVariants($id, $ext, $bytes, $req, $orientation);
     }
 
     /**
@@ -339,9 +357,11 @@ final class SaveService
         $this->blob->delete($id);
         $this->blob->put($id, BlobStorage::ORIGINAL, $ext, $bytes);
 
-        $variants = [];
+        $variants    = [];
+        $orientation = 1;
         if ($kind->hasImageVariants()) {
-            $variants = $this->generateVariants($id, $ext, $bytes, $req);
+            $orientation = $this->orientationOf($id, $ext, $req->mimeType);
+            $variants    = $this->generateVariants($id, $ext, $bytes, $req, $orientation);
         }
 
         $doc->setMimeType($req->mimeType);
@@ -357,6 +377,7 @@ final class SaveService
             if ($size !== false) {
                 $doc->setWidth($size[0] ?? null);
                 $doc->setHeight($size[1] ?? null);
+                $this->orientDimensions($doc, $orientation);
             }
         }
         $doc->setUpdatedAt(gmdate('c'));
@@ -402,6 +423,10 @@ final class SaveService
      * installation quality, the variant's own `q`, progressive JPEG (DMS-VARIANT-QUALITY-001).
      * The original, the document's identity, its address and its checksum stay untouched.
      *
+     * The EXIF orientation of the original is applied (ADR-016 addendum 2026-12-26): an image
+     * stored before that has unturned variants and stored dimensions; both are corrected here,
+     * the dimensions count as a change like a variant's bytes.
+     *
      * Compared by bytes, so it is idempotent: a second pass finds every variant `unchanged`
      * and writes nothing. With `$apply` false nothing is written at all (the trial run).
      * When nothing can be generated (`skipped`), the stored variants stay as they are.
@@ -411,8 +436,9 @@ final class SaveService
      * derived from the old variant names ({@see DocumentService::invalidateMaterialized}).
      *
      * @param (\Closure(Document): void)|null $beforeWrite
-     * @return array{status: string, before: array<string, int>, after: array<string, int>}
-     *         variant name => bytes, as stored before and as the rules produce
+     * @return array{status: string, before: array<string, int>, after: array<string, int>, orientation: int}
+     *         variant name => bytes, as stored before and as the rules produce; the original's
+     *         EXIF orientation (1 = as stored)
      */
     public function rebuildVariants(Document $doc, bool $apply, ?\Closure $beforeWrite = null): array
     {
@@ -423,7 +449,10 @@ final class SaveService
         foreach ($old as $name => $meta) {
             $before[(string) $name] = (int) ($meta['bytes'] ?? 0);
         }
-        $result = static fn (string $status, array $after = []): array => ['status' => $status, 'before' => $before, 'after' => $after];
+        $orientation = 1;
+        $result      = static function (string $status, array $after = []) use ($before, &$orientation): array {
+            return ['status' => $status, 'before' => $before, 'after' => $after, 'orientation' => $orientation];
+        };
 
         $kind = \Z77\Module\Dms\Images\DocumentKind::tryFrom($doc->getKind());
         if ($kind === null || !$kind->hasImageVariants()) {
@@ -440,11 +469,18 @@ final class SaveService
             folderId: $doc->getFolderId(),
             showOriginal: $doc->showOriginal(),
         );
-        $generated = $this->imageProcessor->generate($bytes, $ext, $this->specsFor($req));
+        $orientation = $this->orientationOf($id, $ext, $doc->getMimeType());
+        $size        = @getimagesizefromstring($bytes);
+        $generated   = $this->imageProcessor->generate($bytes, $ext, $this->specsFor($req), $orientation);
         unset($bytes);
         if ($generated === []) {
             return $result(self::REBUILD_SKIPPED);
         }
+        // The display dimensions the document must carry; a header GD read but getimagesize did not keeps the stored ones.
+        [$width, $height] = $size !== false
+            ? GdImageProcessor::orientedSize((int) $size[0], (int) $size[1], $orientation)
+            : [$doc->getWidth(), $doc->getHeight()];
+        $dimsChanged = $width !== $doc->getWidth() || $height !== $doc->getHeight();
 
         $after   = [];
         $metas   = [];
@@ -458,7 +494,7 @@ final class SaveService
             }
         }
         $orphans = array_diff(array_keys($old), array_keys($generated));
-        if ($changed === [] && $orphans === []) {
+        if ($changed === [] && $orphans === [] && !$dimsChanged) {
             return $result(self::REBUILD_UNCHANGED, $after);
         }
         if (!$apply) {
@@ -483,6 +519,8 @@ final class SaveService
             }
         }
         $doc->setVariants($metas);
+        $doc->setWidth($width);
+        $doc->setHeight($height);
         $doc->setProfile($this->resolveProfile($req)?->name);
         $doc->setUpdatedAt(gmdate('c'));
         $this->em->persist($doc);
@@ -496,17 +534,57 @@ final class SaveService
      *
      * @return array<string, array{w:int,h:int,bytes:int}>
      */
-    private function generateVariants(int $id, string $ext, string $bytes, SaveRequest $req): array
+    private function generateVariants(int $id, string $ext, string $bytes, SaveRequest $req, int $orientation = 1): array
     {
         $specs = $this->specsFor($req);
 
         $variants = [];
-        foreach ($this->imageProcessor->generate($bytes, $ext, $specs) as $name => $pv) {
+        foreach ($this->imageProcessor->generate($bytes, $ext, $specs, $orientation) as $name => $pv) {
             $this->blob->put($id, $name, $pv->ext, $pv->bytes);
             $variants[$name] = $pv->toMeta();
         }
 
         return $variants;
+    }
+
+    /**
+     * The EXIF Orientation of a stored image original (1..8), read from the blob by
+     * `Metadata\ExifOrientation` — a header read, the pixels are not decoded. 1 when the blob is
+     * missing, the format carries no tag, or the reader is in doubt or fails: a wrong turn is
+     * worse than none.
+     */
+    private function orientationOf(int $id, string $ext, string $mime): int
+    {
+        $path = $this->blob->path($id, BlobStorage::ORIGINAL, $ext);
+        if ($path === null) {
+            return 1;
+        }
+        try {
+            $orientation = ExifOrientation::read($path, strtolower(trim(explode(';', $mime, 2)[0])));
+        } catch (\Throwable $e) {
+            error_log("[dms] orientation of document {$id} not read: " . $e->getMessage());
+            return 1;
+        }
+
+        return $orientation >= 1 && $orientation <= 8 ? $orientation : 1;
+    }
+
+    /**
+     * Swap the document's stored (header) dimensions to display dimensions when the orientation
+     * turns the picture by a quarter. True when they changed.
+     */
+    private function orientDimensions(Document $doc, int $orientation): bool
+    {
+        $w = $doc->getWidth();
+        $h = $doc->getHeight();
+        if ($w === null || $h === null || $orientation < 5) {
+            return false;
+        }
+        [$dw, $dh] = GdImageProcessor::orientedSize($w, $h, $orientation);
+        $doc->setWidth($dw);
+        $doc->setHeight($dh);
+
+        return $dw !== $w || $dh !== $h;
     }
 
     /**

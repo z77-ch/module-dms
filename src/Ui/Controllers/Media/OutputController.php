@@ -27,7 +27,10 @@ use Z77\Core\Controller\AbstractBaseController,
  *                          reaches PHP here — which then WRITES that file (lazy fill, ADR-017
  *                          rev. 2026-09-07) so the next hit is static again. Only a safe
  *                          extension with a safe MIME gets a copy (DMS-ACTIVE-001); the rest
- *                          stays on this path, every hit.
+ *                          stays on this path, every hit. The original of an image is its
+ *                          public copy without metadata, never the stored original
+ *                          (`DocumentService::servePublic()`, ADR-016 addendum 2026-12-26);
+ *                          an image format without one answers 404.
  *  - `protected`/`sealed` → `AclService::canRead()` (effective `READ` + the full `active`
  *                          chain) MUST pass BEFORE any byte; otherwise **404** (existence is
  *                          never leaked — same response as "not found").
@@ -66,10 +69,10 @@ class OutputController extends AbstractBaseController
         $variant = $resolved['variant'];
 
         if ($service->effectiveDeliveryMode($doc) === 'public') {
-            // Open delivery — no ACL. The full active chain (doc + all ancestor folders)
-            // must hold — same predicate the materialization uses, so this PHP fallback
-            // never serves what the static copy would not (R6).
-            if (!$service->isActiveChain($doc)) {
+            // Open delivery — no ACL. The full active chain (doc + all ancestor folders) and a
+            // publicly deliverable format must hold — the predicate the materialization uses, so
+            // this PHP fallback never serves what the static copy would not (R6).
+            if (!$service->isPubliclyDelivered($doc)) {
                 throw new NotFoundException('Media not found.');
             }
             // Lazy fill: put this variant at its static path so the web server serves the
@@ -83,20 +86,21 @@ class OutputController extends AbstractBaseController
             // One day, not a year immutable (DMS-PUBLIC-CACHE-001, ADR-017 amendment 2026-12-12):
             // a document taken off `public` must leave the caches within a day; `?v=` still
             // renews the URL when the bytes change. The static copy's guard sends the same.
-            $cacheControl = DocumentService::PUBLIC_CACHE_CONTROL;
-            $report       = false; // the anonymous world: nobody's action, and a static copy never reaches PHP
-        } else {
-            // protected / sealed — effective READ + the full active chain, BEFORE bytes.
-            $principal = Principal::fromAuthUser(DI::getAuthService()->getCurrentUser());
-            if (!AclService::create()->canRead($principal, $doc)) {
-                throw new NotFoundException('Media not found.');
-            }
-            $cacheControl = 'private, no-cache';
-            $report       = true; // a gated original went to somebody (DMS-ACTIVITY-001)
+            // Nothing is reported: the anonymous world is nobody's action, and a static copy
+            // never reaches PHP. An image's original is its public copy, or 404.
+            return $service->servePublic($doc, $variant === BlobStorage::ORIGINAL ? null : $variant);
         }
 
+        // protected / sealed — effective READ + the full active chain, BEFORE bytes.
+        $principal = Principal::fromAuthUser(DI::getAuthService()->getCurrentUser());
+        if (!AclService::create()->canRead($principal, $doc)) {
+            throw new NotFoundException('Media not found.');
+        }
+
+        // A gated original went to somebody: reported (DMS-ACTIVITY-001). The login path hands
+        // out the original as stored, metadata included.
         $variantArg = $variant === BlobStorage::ORIGINAL ? null : $variant;
 
-        return $service->serve($doc, $variantArg, download: false, cacheControl: $cacheControl, report: $report);
+        return $service->serve($doc, $variantArg, download: false, cacheControl: 'private, no-cache', report: true);
     }
 }

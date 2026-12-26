@@ -64,6 +64,13 @@ trait DriveControllerTrait
     /** Session slot holding the Drive's presentation-scope root id (option A / delivery (b)). */
     private const DRIVE_SCOPE_SESSION_KEY = 'dmsDriveRoot';
 
+    /**
+     * The hint on a public image whose original `/media` does not hand out (a format without a
+     * public copy, or a malformed file — ADR-016 addendum 2026-12-26). Minimal on purpose; the
+     * Drive's help (`list.help`, «Öffentlich, geschützt, versiegelt») explains it.
+     */
+    private const PUBLIC_WITHHELD_HINT = 'Original nicht öffentlich abrufbar';
+
     private bool $mountRootResolved = false;
     private ?int $mountRootId = null;
 
@@ -1692,6 +1699,9 @@ trait DriveControllerTrait
             'deliveryMode' => $svc->effectiveDeliveryMode($doc),
             'active'       => $doc->isActive(),
             'dimensions'   => ($doc->getWidth() && $doc->getHeight()) ? $doc->getWidth() . '×' . $doc->getHeight() : null,
+            // A public image whose format has no public copy: `/media` withholds its original
+            // (ADR-016 addendum 2026-12-26). The row checks the format only and makes no copy.
+            'publicHint'   => $svc->publicOriginalWithheld($doc, build: false) ? self::PUBLIC_WITHHELD_HINT : null,
             'isActive'     => $id === $selectedDoc,
             'sortToken'    => DI::getCsrfService()->generateEntityToken('document', $id), // drag & drop → sortAction
         ];
@@ -1726,6 +1736,9 @@ trait DriveControllerTrait
             'dimensions'   => ($doc->getWidth() && $doc->getHeight()) ? $doc->getWidth() . ' × ' . $doc->getHeight() . ' px' : null,
             'deliveryMode' => $svc->effectiveDeliveryMode($doc),
             'active'       => $doc->isActive(),
+            // The preview also names a file the stripper judged malformed (it makes the public
+            // copy when missing, as the first public hit would).
+            'publicHint'   => $svc->publicOriginalWithheld($doc) ? self::PUBLIC_WITHHELD_HINT : null,
             'previewUrl'   => $this->groupBase() . '/document/preview?id=' . $id,
             'downloadUrl'  => $this->groupBase() . '/document/download?id=' . $id,
             'chunk'        => $this->chunkedDownload($doc),

@@ -17,12 +17,22 @@ use Z77\Module\Dms\Images\DocumentKind;
  * its bytes change (they refill on the next hit). The public address stays; the `?v=` token
  * of a changed variant moves with its bytes ({@see DocumentService::publicUrl}).
  *
+ * Since the public copies of image originals (ADR-016 addendum 2026-12-26) the pass also
+ * turns the variants of images whose EXIF Orientation is not 1 and corrects their stored
+ * dimensions, and it removes a static copy of a public ORIGINAL that is not the public copy
+ * (written before, with the original's metadata) — that one file per document, compared by
+ * bytes, never a directory ({@see DocumentService::staleOriginalCopy()}).
+ *
  * Not a DI singleton (placement decision B): built once via {@see create()}.
  */
 final class VariantRebuild
 {
     /** The pass could not finish this document; the message is in the row, the others go on. */
     public const FAILED = 'failed';
+
+    /** `copy` of a row: a static copy of the original that is not the public copy — found (trial run) or removed. */
+    public const COPY_STALE   = 'stale';
+    public const COPY_REMOVED = 'removed';
 
     public function __construct(
         private DocumentService $documents,
@@ -39,7 +49,11 @@ final class VariantRebuild
      * row says what WOULD change, nothing is written. `$onlyId` limits the pass to one
      * document (an unknown, deleted or non-image id yields no row).
      *
-     * @return list<array{id: int, name: string, status: string, before: array<string, int>, after: array<string, int>, error: string}>
+     * `copy` names a static copy of the original under `public/media` that is not what public
+     * delivery hands out now: {@see COPY_STALE} in the trial run, {@see COPY_REMOVED} with
+     * `$apply`, '' when there is none.
+     *
+     * @return list<array{id: int, name: string, status: string, before: array<string, int>, after: array<string, int>, orientation: int, copy: string, error: string}>
      */
     public function run(bool $apply, ?int $onlyId = null): array
     {
@@ -51,15 +65,19 @@ final class VariantRebuild
             if (!(DocumentKind::tryFrom($doc->getKind())?->hasImageVariants() ?? false)) {
                 continue;
             }
-            $row = ['id' => (int) $doc->getId(), 'name' => $doc->getOriginalName(), 'status' => self::FAILED, 'before' => [], 'after' => [], 'error' => ''];
+            $row = ['id' => (int) $doc->getId(), 'name' => $doc->getOriginalName(), 'status' => self::FAILED, 'before' => [], 'after' => [], 'orientation' => 1, 'copy' => '', 'error' => ''];
             try {
                 $row = $this->saves->rebuildVariants(
                     $doc,
                     $apply,
                     fn (Document $d) => $this->documents->invalidateMaterialized($d),
                 ) + $row;
+                if ($this->documents->staleOriginalCopy($doc, $apply)) {
+                    $row['copy'] = $apply ? self::COPY_REMOVED : self::COPY_STALE;
+                }
             } catch (\Throwable $e) {
-                $row['error'] = $e->getMessage();
+                $row['status'] = self::FAILED;
+                $row['error']  = $e->getMessage();
             }
             $rows[] = $row;
         }

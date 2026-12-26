@@ -11,6 +11,10 @@ use Z77\Module\Dms\Blob\BlobStorage;
 use Z77\Module\Dms\Blob\LocalBlobStorage;
 use Z77\Persistence\Resolver\UnifiedEntityManager;
 use Z77\Module\Dms\Images\DocumentKind;
+use Z77\Module\Dms\Images\GdImageProcessor;
+use Z77\Module\Dms\Images\Metadata\ExifOrientation;
+use Z77\Module\Dms\Images\Metadata\ImageMetadataStripper;
+use Z77\Module\Dms\Images\Metadata\StripOutcome;
 use Z77\Module\Dms\Images\UploadTypes;
 use Z77\Module\Dms\Entities\AccessControlEntry;
 use Z77\Module\Dms\Entities\Document;
@@ -40,6 +44,11 @@ use Z77\Shared\Libraries\Convention\Naming;
  * Delivery (`serve`) returns a {@see FileResponse}; the byte transfer is always the
  * portable PHP range-stream (web-server-accelerated delivery was rejected — see ADR-017).
  *
+ * A PUBLIC image original is never handed out as stored: the public read points
+ * ({@see servePublic()}, {@see materialize()}, {@see publicFileForPath()}) all go through
+ * {@see publicOriginalPath()}, a copy without metadata (GPS, camera, dates, names) beside the
+ * original (ADR-016 addendum 2026-12-26). The login paths keep the original as it is.
+ *
  * Not a DI singleton (placement decision B): built on demand via {@see create()}.
  */
 final class DocumentService
@@ -53,6 +62,24 @@ final class DocumentService
      * `immutable`, so taking a document off `public` reaches every cache within a day.
      */
     public const PUBLIC_CACHE_CONTROL = 'public, max-age=86400';
+
+    /**
+     * Version of the pipeline that makes the public copy of an image original (ADR-016 addendum
+     * 2026-12-26). It is part of the copy's blob name, of its ETag and of its `?v=` token: raise
+     * it when the copy's bytes would come out differently (another stripper rule, another
+     * orientation handling) — every public original then gets a new copy, a new token and a new
+     * ETag, without stored state.
+     */
+    public const PUBLIC_CLEAN_VERSION = 1;
+
+    /** Blob name of the public copy beside `orig` (no profile variant may be named `orig…`, {@see \Z77\Module\Dms\Images\VariantSpec}). */
+    private const CLEAN_VARIANT = BlobStorage::ORIGINAL . '-clean-v' . self::PUBLIC_CLEAN_VERSION;
+
+    /** Built on first use: the metadata stripper (part of module-dms, `Images\Metadata`). */
+    private ?ImageMetadataStripper $stripper = null;
+
+    /** Built on first use: GD with the installation's quality, for an original that must be turned. */
+    private ?GdImageProcessor $gd = null;
 
     public function __construct(
         private DocumentRepository $documents,
@@ -449,6 +476,323 @@ final class DocumentService
     }
 
     /**
+     * The answer of the PUBLIC `/media` branch (OutputController): nobody's action, so nothing is
+     * reported (DMS-ACTIVITY-001), the one-day public cache (DMS-PUBLIC-CACHE-001). A variant is
+     * served as {@see serve()} serves it — GD wrote it, it carries no metadata. The ORIGINAL of an
+     * image is its public copy ({@see publicOriginalPath()}): no metadata, and its own ETag
+     * ({@see publicOriginalEtag()}), because its bytes are not the original's. Never the stored
+     * original: no copy = 404. An original without a clean copy by design ({@see hasCleanCopy()}:
+     * not an image, or an SVG) is served by {@see serve()} exactly as before.
+     *
+     * Re-gates on {@see isPubliclyDelivered()}, so a caller cannot hand out a protected byte.
+     *
+     * @throws NotFoundException when the document is not publicly delivered, the variant is
+     *                           unknown, or there is no public copy of the original
+     */
+    public function servePublic(Document $doc, ?string $variant = null): FileResponse
+    {
+        if (!$this->isPubliclyDelivered($doc)) {
+            throw new NotFoundException('Media not found.');
+        }
+        if ($variant !== null && $variant !== BlobStorage::ORIGINAL) {
+            return $this->serve($doc, $variant, download: false, cacheControl: self::PUBLIC_CACHE_CONTROL, report: false);
+        }
+        if (!self::hasCleanCopy($doc->getKind(), $doc->getMimeType())) {
+            return $this->serve($doc, null, download: false, cacheControl: self::PUBLIC_CACHE_CONTROL, report: false);
+        }
+
+        $path = $this->publicOriginalPath($doc);
+        if ($path === null) {
+            throw new NotFoundException('Media not found.');
+        }
+
+        return new FileResponse(
+            path: $path,
+            filename: $doc->getOriginalName(),
+            mimeType: $doc->getMimeType(),
+            disposition: DocumentKind::tryFrom($doc->getKind())?->alwaysDownload() ? FileResponse::ATTACHMENT : FileResponse::INLINE,
+            etag: self::publicOriginalEtag($doc->getChecksum(), $doc->getKind(), $doc->getMimeType()),
+            cacheControl: self::PUBLIC_CACHE_CONTROL,
+        );
+    }
+
+    /**
+     * Is the PUBLIC original of a document of this kind and MIME a clean copy without metadata?
+     * An image, except SVG: a vector graphic from a design tool carries no camera or GPS data, and
+     * its active content is handled by `DeliveryPolicy::SVG_CSP` on every hit (owner decision
+     * 2026-12-26, changing decision 6 of the ADR-016 addendum). Every other kind: out of scope,
+     * delivered as stored.
+     */
+    public static function hasCleanCopy(string $kind, string $mime): bool
+    {
+        return $kind === DocumentKind::Image->value && !self::isSvgMime($mime);
+    }
+
+    /** The SVG test of `DeliveryPolicy::classify()`: an `image/*` type containing `svg`. */
+    private static function isSvgMime(string $mime): bool
+    {
+        $bare = self::bareMime($mime);
+
+        return str_starts_with($bare, 'image/') && str_contains($bare, 'svg');
+    }
+
+    /**
+     * The `?v=` token of a document's PUBLIC original. An image is delivered as its public copy,
+     * whose bytes depend on the original AND on the pipeline that made it, so the token is derived
+     * from both (checksum + {@see PUBLIC_CLEAN_VERSION}); no state is stored. Any other kind, and
+     * an SVG ({@see hasCleanCopy()}), is delivered as stored and keeps the checksum prefix.
+     */
+    public static function publicOriginalToken(string $checksum, string $kind, string $mime = ''): string
+    {
+        return self::hasCleanCopy($kind, $mime)
+            ? substr(hash('sha256', $checksum . '|public-clean|' . self::PUBLIC_CLEAN_VERSION), 0, 8)
+            : substr($checksum, 0, 8);
+    }
+
+    /**
+     * The ETag of a document's PUBLIC original: for an image the public copy's
+     * (`<checksum>-orig-clean<version>`), never the stored original's `<checksum>-orig` — a cache
+     * holding the original under that tag must not be told it is still valid. Any other kind as
+     * {@see serve()} names it.
+     */
+    public static function publicOriginalEtag(string $checksum, string $kind, string $mime = ''): string
+    {
+        return self::hasCleanCopy($kind, $mime)
+            ? $checksum . '-' . BlobStorage::ORIGINAL . '-clean' . self::PUBLIC_CLEAN_VERSION
+            : $checksum . '-' . BlobStorage::ORIGINAL;
+    }
+
+    /**
+     * May `/media` hand out a document of this kind and format at all? Every kind but an image:
+     * yes, as before (PDF, video and Office metadata are a known issue, ADR-016 addendum
+     * 2026-12-26). SVG: yes, as before ({@see hasCleanCopy()}). Any other image: only in a format
+     * whose metadata the stripper can remove (JPEG, PNG, WebP, GIF; BMP and ICO carry none). HEIC,
+     * AVIF, TIFF and any other `image/*` are not publicly deliverable — never the stored original
+     * instead (owner decision 2026-12-26).
+     */
+    public function isPublicFormat(Document $doc): bool
+    {
+        if (!self::hasCleanCopy($doc->getKind(), $doc->getMimeType())) {
+            return true;
+        }
+
+        return $this->stripper()->supports(self::bareMime($doc->getMimeType()));
+    }
+
+    /**
+     * The file the PUBLIC read points hand out as a document's original — the one resolver behind
+     * {@see servePublic()}, {@see materialize()} and {@see publicFileForPath()} (ADR-016 addendum
+     * 2026-12-26). Not an access gate: the caller has judged {@see isPubliclyDelivered()}.
+     *
+     * - Not an image, or an SVG ({@see hasCleanCopy()}): the stored original.
+     * - An image: its public copy `<id>/orig-clean-v<version>.<ext>` beside the original, made on
+     *   the first call and kept until the bytes change (replace and purge remove the whole
+     *   blob directory). Orientation 1: the original with its metadata stripped, pixels and
+     *   ICC profile untouched. Orientation 2 to 8: the pixels turned by GD and re-encoded
+     *   ({@see GdImageProcessor::orient()}); when that does not fit the memory guard, the
+     *   stripped original with ONLY the Orientation tag kept (a browser turns it).
+     * - Null — the original is not publicly deliverable: an image format the stripper does not
+     *   support, a file it judges malformed, a missing blob, any failure. Never a fallback to
+     *   `orig`.
+     *
+     * Written to a temp file beside the original and renamed, so a concurrent first hit never
+     * reads half a file; two first hits write the same bytes, the later rename wins.
+     */
+    public function publicOriginalPath(Document $doc): ?string
+    {
+        if ($doc->isDeleted()) {
+            return null;
+        }
+        $id   = (int) $doc->getId();
+        $ext  = $doc->getExt();
+        $orig = $this->blob->path($id, BlobStorage::ORIGINAL, $ext);
+        if ($orig === null) {
+            return null;
+        }
+        if (!self::hasCleanCopy($doc->getKind(), $doc->getMimeType())) {
+            return $orig;
+        }
+        if (!$this->isPublicFormat($doc)) {
+            return null;
+        }
+        $clean = $this->blob->path($id, self::CLEAN_VARIANT, $ext);
+        if ($clean !== null) {
+            return $clean;
+        }
+
+        $tmp = dirname($orig) . '/' . self::CLEAN_VARIANT . '.' . bin2hex(random_bytes(6)) . '.tmp';
+        try {
+            if (!$this->buildCleanOriginal($doc, $orig, $tmp)) {
+                @unlink($tmp);
+                return null;
+            }
+            $this->blob->putFile($id, self::CLEAN_VARIANT, $ext, $tmp, false);
+        } catch (\Throwable $e) {
+            error_log("[dms] public copy of document {$id} not written: " . $e->getMessage());
+            @unlink($tmp);
+            return null;
+        }
+        @unlink($tmp); // gone after the rename; left only when the store had to copy it
+        // The copies of earlier pipeline versions are of no use any more.
+        for ($v = 1; $v < self::PUBLIC_CLEAN_VERSION; $v++) {
+            try {
+                $this->blob->deleteVariant($id, BlobStorage::ORIGINAL . '-clean-v' . $v, $ext);
+            } catch (\Throwable) {
+                // a leftover goes with the next replace or purge
+            }
+        }
+
+        return $this->blob->path($id, self::CLEAN_VARIANT, $ext);
+    }
+
+    /**
+     * Makes the public copy of a document right after a save, when the document is publicly
+     * delivered as it stands (the common case: an upload into a public folder), so the first
+     * visitor does not pay for it. Best effort: a failure is logged and leaves the save a save —
+     * the copy is made on the first public read then, or the original is not delivered.
+     */
+    public function ensurePublicOriginal(Document $doc): void
+    {
+        try {
+            if (self::hasCleanCopy($doc->getKind(), $doc->getMimeType()) && $this->isPubliclyDelivered($doc)) {
+                $this->publicOriginalPath($doc);
+            }
+        } catch (\Throwable $e) {
+            error_log('[dms] public copy after the save of document ' . (int) $doc->getId() . ': ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * For the Drive: is this image's original withheld from `/media` although its folder delivers
+     * publicly? An image format without a public copy, or (with `$build`) a file the stripper
+     * judged malformed. `$build` false checks the format only — a list of many rows makes no copy;
+     * true makes the copy when it is missing, as the first public hit would.
+     */
+    public function publicOriginalWithheld(Document $doc, bool $build = true): bool
+    {
+        if ($doc->isDeleted() || !self::hasCleanCopy($doc->getKind(), $doc->getMimeType()) || $this->effectiveDeliveryMode($doc) !== 'public') {
+            return false;
+        }
+        if (!$this->isPublicFormat($doc)) {
+            return true;
+        }
+
+        return $build && $this->publicOriginalPath($doc) === null;
+    }
+
+    /**
+     * Whether `public/media` holds a copy of the document's ORIGINAL that is not what public
+     * delivery hands out now — a copy written before the public copies existed (with the
+     * original's metadata), or one of a document no longer publicly delivered. With `$apply` it
+     * is removed (the next public hit writes the right one); the trial run only reports. Compared
+     * by bytes, so a second pass finds nothing. Only this one file, never a directory
+     * (`bin/dms-rebuild-variants.php`, ADR-016 addendum 2026-12-26).
+     */
+    public function staleOriginalCopy(Document $doc, bool $apply): bool
+    {
+        $dir = $this->materializedDir($doc);
+        if ($dir === null || !$this->mediaPathIsOwn($this->folderSlugPath($doc))) {
+            return false;
+        }
+        $file = $dir . '/' . $this->materializedName($doc, BlobStorage::ORIGINAL);
+        if (!is_file($file) || is_link($file)) {
+            return false;
+        }
+
+        $stale = true;
+        if ($this->isPubliclyDelivered($doc)) {
+            $temp     = null;
+            $expected = $apply ? $this->publicOriginalPath($doc) : $this->trialPublicOriginal($doc, $temp);
+            $stale    = $expected === null || @hash_file('sha256', $expected) !== @hash_file('sha256', $file);
+            if ($temp !== null) {
+                @unlink($temp);
+            }
+        }
+        if ($stale && $apply && !$this->removeCopy($file)) {
+            $this->reportStuckCopies([$file]);
+        }
+
+        return $stale;
+    }
+
+    /**
+     * What {@see publicOriginalPath()} would hand out, without writing into the store: the
+     * existing copy, or one built into a temp file outside the installation (`$temp`, the
+     * caller removes it).
+     */
+    private function trialPublicOriginal(Document $doc, ?string &$temp): ?string
+    {
+        $id   = (int) $doc->getId();
+        $ext  = $doc->getExt();
+        $orig = $this->blob->path($id, BlobStorage::ORIGINAL, $ext);
+        if ($orig === null || !self::hasCleanCopy($doc->getKind(), $doc->getMimeType())) {
+            return $orig;
+        }
+        if (!$this->isPublicFormat($doc)) {
+            return null;
+        }
+        $clean = $this->blob->path($id, self::CLEAN_VARIANT, $ext);
+        if ($clean !== null) {
+            return $clean;
+        }
+        $temp = rtrim(str_replace('\\', '/', sys_get_temp_dir()), '/') . '/z77-clean-' . bin2hex(random_bytes(8)) . '.' . $ext;
+        try {
+            return $this->buildCleanOriginal($doc, $orig, $temp) ? $temp : null;
+        } catch (\Throwable $e) {
+            error_log("[dms] trial public copy of document {$id}: " . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Writes the public copy of an image original to `$target`; true when it was written. See
+     * {@see publicOriginalPath()} for what the copy holds.
+     */
+    private function buildCleanOriginal(Document $doc, string $source, string $target): bool
+    {
+        $mime = self::bareMime($doc->getMimeType());
+        try {
+            $orientation = ExifOrientation::read($source, $mime);
+        } catch (\Throwable) {
+            $orientation = 1; // in doubt, no turn
+        }
+        $orientation = $orientation >= 1 && $orientation <= 8 ? $orientation : 1;
+
+        if ($orientation !== 1) {
+            $bytes    = @file_get_contents($source);
+            $oriented = $bytes !== false ? $this->gd()->orient($bytes, $doc->getExt(), $orientation) : null;
+            unset($bytes);
+            if ($oriented !== null) {
+                return file_put_contents($target, $oriented) === strlen($oriented);
+            }
+        }
+
+        // Orientation 1: strip only. Turned but too big for GD: strip, keeping the Orientation tag alone.
+        $outcome = $this->stripper()->strip($source, $target, $mime, $orientation);
+        if ($outcome === StripOutcome::Malformed) {
+            error_log('[dms] public copy: document ' . (int) $doc->getId() . ' is not a well-formed ' . $mime . '; its original is not delivered publicly.');
+        }
+
+        return $outcome === StripOutcome::Cleaned && is_file($target);
+    }
+
+    private function stripper(): ImageMetadataStripper
+    {
+        return $this->stripper ??= new ImageMetadataStripper();
+    }
+
+    private function gd(): GdImageProcessor
+    {
+        return $this->gd ??= GdImageProcessor::fromConfig();
+    }
+
+    /** A MIME without parameters, lower case (`IMAGE/JPEG; x=y` → `image/jpeg`). */
+    private static function bareMime(string $mime): string
+    {
+        return strtolower(trim(explode(';', $mime, 2)[0]));
+    }
+
+    /**
      * The stored extension of a variant blob. A derivative can differ from the document's
      * own extension (a video's poster variants are `jpg`); the ext is recorded in the variant
      * meta ({@see ProcessedVariant::toMeta}). Falls back to the document extension for the
@@ -522,6 +866,8 @@ final class DocumentService
             $doc->getExt(),
             $doc->getVariants(),
             $doc->getChecksum(),
+            $doc->getKind(),
+            $doc->getMimeType(),
         );
     }
 
@@ -533,7 +879,8 @@ final class DocumentService
      * variant its own content stamp (`sum`, {@see \Z77\Module\Dms\Images\ProcessedVariant::toMeta}) —
      * recomputed variants change their bytes while the original and its checksum stay
      * (DMS-VARIANT-QUALITY-001). A variant stored before that stamp existed keeps the
-     * checksum token, so its address does not change until its bytes do.
+     * checksum token, so its address does not change until its bytes do. The original of an
+     * image (not an SVG) is delivered as its public copy, so its token is {@see publicOriginalToken()}.
      */
     private function buildPublicUrl(
         string $relPath,
@@ -542,6 +889,8 @@ final class DocumentService
         string $docExt,
         array $variants,
         string $checksum,
+        string $kind,
+        string $mime,
     ): ?string {
         if ($slug === '' || $relPath === '') {
             return null;
@@ -552,8 +901,12 @@ final class DocumentService
         $ext  = $variant !== null ? self::variantExtFromMap($variant, $variants, $docExt) : $docExt;
         $file = $slug . ($variant !== null ? '.' . $variant : '') . '.' . $ext;
 
-        $sum   = $variant !== null ? ($variants[$variant]['sum'] ?? null) : null;
-        $token = is_string($sum) && preg_match('/^[a-f0-9]{8}$/D', $sum) === 1 ? $sum : substr($checksum, 0, 8);
+        if ($variant === null) {
+            $token = self::publicOriginalToken($checksum, $kind, $mime);
+        } else {
+            $sum   = $variants[$variant]['sum'] ?? null;
+            $token = is_string($sum) && preg_match('/^[a-f0-9]{8}$/D', $sum) === 1 ? $sum : substr($checksum, 0, 8);
+        }
 
         return '/media/' . $relPath . '/' . $file . '?v=' . $token;
     }
@@ -584,6 +937,8 @@ final class DocumentService
             $entry['ext'],
             $entry['variants'],
             $entry['checksum'],
+            $entry['kind'],
+            $entry['mime'],
         );
     }
 
@@ -604,7 +959,7 @@ final class DocumentService
             return null;
         }
         $url = $this->buildPublicUrl(
-            $entry['relPath'], $entry['slug'], $variant, $entry['ext'], $entry['variants'], $entry['checksum'],
+            $entry['relPath'], $entry['slug'], $variant, $entry['ext'], $entry['variants'], $entry['checksum'], $entry['kind'], $entry['mime'],
         );
         if ($url === null) {
             return null;
@@ -679,7 +1034,8 @@ final class DocumentService
      * The file behind a `/media` path (`media/public/imgs/logo.png`, with or without the leading
      * slash or a `?v=` key) for server-side reading — only when the document is public and on an
      * active chain, exactly what `/media` delivers (module-newsletter's inline mail images,
-     * `Mail\DmsImages`). Null otherwise.
+     * `Mail\DmsImages`): for the original of an image its public copy, never the stored original
+     * ({@see publicOriginalPath()}). Null otherwise.
      */
     public function publicFileForPath(string $path): ?string
     {
@@ -690,6 +1046,10 @@ final class DocumentService
         $hit = $this->resolve(array_slice($segments, 1));
         if ($hit === null || !$this->isPubliclyDelivered($hit['document'])) {
             return null;
+        }
+
+        if ($hit['variant'] === BlobStorage::ORIGINAL) {
+            return $this->publicOriginalPath($hit['document']);
         }
 
         return $this->blob->path($hit['document']->getId(), $hit['variant'], $this->variantExt($hit['document'], $hit['variant']));
@@ -797,16 +1157,19 @@ final class DocumentService
     }
 
     /**
-     * Whether `/media` hands this document to anybody, without a login: not soft-deleted,
-     * effectively `public`, and the whole active chain holds (the OutputController's open
-     * branch). The one predicate behind the lazy fill ({@see materialize}), the server-side
-     * read ({@see publicFileForPath}) and a page that embeds the document (the media content
-     * blocks) — {@see publicUrl()} builds its URL blindly, so a caller that must not print a
-     * dead link asks this first.
+     * Whether `/media` hands this document to anybody, without a login: not soft-deleted, a
+     * kind and format public delivery may hand out ({@see isPublicFormat()}: an image only in a
+     * format with a public copy), effectively `public`, and the whole active chain holds (the
+     * OutputController's open branch). The one predicate behind the lazy fill
+     * ({@see materialize}), the server-side read ({@see publicFileForPath}) and a page that
+     * embeds the document (the media content blocks) — {@see publicUrl()} builds its URL
+     * blindly, so a caller that must not print a dead link asks this first. An image whose
+     * public copy fails (malformed) passes here and still answers 404 for its original.
      */
     public function isPubliclyDelivered(Document $doc): bool
     {
         return !$doc->isDeleted()
+            && $this->isPublicFormat($doc)
             && $this->effectiveDeliveryMode($doc) === 'public'
             && $this->isActiveChain($doc);
     }
@@ -895,7 +1258,10 @@ final class DocumentService
      */
     public function saveGenerated(string $bytes, SaveRequest $req): Document
     {
-        return $this->saveService->saveGenerated($bytes, $req); // nothing materialized yet — lazy fill
+        $doc = $this->saveService->saveGenerated($bytes, $req); // nothing materialized yet — lazy fill
+        $this->ensurePublicOriginal($doc);                      // an image into a public folder: its public copy now
+
+        return $doc;
     }
 
     /**
@@ -1490,7 +1856,8 @@ final class DocumentService
      * Re-gates internally (public + active chain) so a misuse can never place a
      * protected/sealed byte in the docroot. A no-op for an unknown variant, a missing blob,
      * or a document without a resolvable public path. Written via temp file + rename so a
-     * concurrent first hit never serves a half-written file.
+     * concurrent first hit never serves a half-written file. The copy of an image's ORIGINAL is
+     * its public copy ({@see publicOriginalPath()}); without one nothing is written.
      *
      * @throws \RuntimeException when the media directory cannot be created or written
      */
@@ -1524,7 +1891,9 @@ final class DocumentService
         if (!$this->mediaPathIsOwn($this->folderSlugPath($doc))) {
             return;
         }
-        $source = $this->blob->path($doc->getId(), $variant, $this->variantExt($doc, $variant));
+        $source = $variant === BlobStorage::ORIGINAL
+            ? $this->publicOriginalPath($doc)
+            : $this->blob->path($doc->getId(), $variant, $this->variantExt($doc, $variant));
         if ($source === null) {
             return;
         }
@@ -2075,11 +2444,13 @@ final class DocumentService
      * (same slug+ext in the same folder) the entry is dropped — never serve a guess. Soft-deleted
      * documents are excluded ({@see listAll}).
      *
-     * @return array<string, array{relPath: string, slug: string, ext: string, checksum: string, variants: array, alt: array, caption: array, width: ?int, height: ?int}>
+     * The cache key carries a version: an entry of an older shape (before `kind`) is never read.
+     *
+     * @return array<string, array{relPath: string, slug: string, ext: string, checksum: string, kind: string, variants: array, alt: array, caption: array, width: ?int, height: ?int}>
      */
     private function publicPathIndex(): array
     {
-        $cached = $this->cache->get(self::CACHE_NS, ['publicPaths']);
+        $cached = $this->cache->get(self::CACHE_NS, ['publicPaths', 'v3']);
         if ($cached !== null) {
             return $cached;
         }
@@ -2106,6 +2477,8 @@ final class DocumentService
                 'slug'     => $slug,
                 'ext'      => $doc->getExt(),
                 'checksum' => $doc->getChecksum(),
+                'kind'     => $doc->getKind(),
+                'mime'     => $doc->getMimeType(),
                 'variants' => $doc->getVariants(),
                 'alt'      => $doc->getAltMap(),
                 'caption'  => $doc->getCaptionMap(),
@@ -2116,7 +2489,7 @@ final class DocumentService
         foreach (array_keys($ambiguous) as $key) {
             unset($index[$key]);
         }
-        $this->cache->set(self::CACHE_NS, ['publicPaths'], $index, cachePersist: true);
+        $this->cache->set(self::CACHE_NS, ['publicPaths', 'v3'], $index, cachePersist: true);
 
         return $index;
     }

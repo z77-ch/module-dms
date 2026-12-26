@@ -18,6 +18,12 @@ use Z77\Core\DI;
  *
  * A JPEG is written progressive: the same pixels, usually a few percent fewer bytes, and
  * the browser paints a first full-size pass early instead of top to bottom.
+ *
+ * EXIF orientation is applied (ADR-016 addendum 2026-12-26): the caller reads the Orientation
+ * tag of the stored original and passes it; the decoded pixels are turned and mirrored to
+ * display orientation before anything is cut, so a portrait photo whose camera stored it
+ * landscape gives portrait variants. GD writes no EXIF, so a variant has no tag a browser could
+ * apply a second time.
  */
 final class GdImageProcessor implements ImageProcessor
 {
@@ -28,6 +34,13 @@ final class GdImageProcessor implements ImageProcessor
 
     /** Raster formats GD can round-trip; anything else yields no derivatives. */
     private const SUPPORTED = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+
+    /**
+     * The lowest quality of a full-size re-encode that applies the orientation to a public
+     * original ({@see orient()}): that picture IS the original for the web, so it is not encoded
+     * below 92 even when the installation's variant quality is lower (owner decision 2026-12-26).
+     */
+    public const ORIENT_MIN_QUALITY = 92;
 
     /**
      * @param int $defaultQuality the installation's quality for JPEG and WebP variants
@@ -62,24 +75,34 @@ final class GdImageProcessor implements ImageProcessor
         return new self($quality);
     }
 
-    public function generate(string $bytes, string $sourceExt, array $specs): array
+    public function generate(string $bytes, string $sourceExt, array $specs, int $orientation = 1): array
     {
         $ext = strtolower(ltrim($sourceExt, '.'));
         if (!in_array($ext, self::SUPPORTED, true)) {
             return [];
         }
+        $orientation = self::validOrientation($orientation);
 
         // Memory guard BEFORE decoding: the decoded bitmap scales with pixels, not file
         // size (a 24-MP photo alone is ~120 MB). If it cannot fit, produce no derivatives
         // instead of fataling mid-save — the document still stores and serves its
-        // original, the same graceful path as an unsupported format.
+        // original, the same graceful path as an unsupported format. A quarter turn needs a
+        // second full-size bitmap while it runs (`imagerotate()` returns a new image).
         $dims = @getimagesizefromstring($bytes); // header read, cheap
-        if ($dims === false || !$this->fitsMemory((int) $dims[0], (int) $dims[1], $specs)) {
+        if ($dims === false) {
+            return [];
+        }
+        [$ow, $oh] = self::orientedSize((int) $dims[0], (int) $dims[1], $orientation);
+        if (!$this->fitsMemory($ow, $oh, $specs, $orientation >= 5)) {
             return [];
         }
 
         $src = @imagecreatefromstring($bytes);
         if ($src === false) {
+            return [];
+        }
+        $src = $this->applyOrientation($src, $orientation);
+        if ($src === null) {
             return [];
         }
 
@@ -118,6 +141,87 @@ final class GdImageProcessor implements ImageProcessor
         }
 
         return $out;
+    }
+
+    /**
+     * The original at full size with its EXIF orientation applied to the pixels, re-encoded in its
+     * own format: the public copy of an original whose Orientation is not 1 (ADR-016 addendum
+     * 2026-12-26). JPEG and WebP at the installation quality, never below
+     * {@see ORIENT_MIN_QUALITY}; PNG and GIF lossless. No sharpening, no scaling. GD writes no
+     * EXIF, so the copy carries no metadata and no tag a browser could apply again.
+     *
+     * Null when the format is not one GD round-trips, the picture cannot be decoded, or the
+     * decoded bitmap and its turned copy do not fit the memory guard — the caller then keeps the
+     * pixels and only the Orientation tag (a browser turns the picture itself).
+     */
+    public function orient(string $bytes, string $sourceExt, int $orientation): ?string
+    {
+        $ext         = strtolower(ltrim($sourceExt, '.'));
+        $orientation = self::validOrientation($orientation);
+        if (!in_array($ext, self::SUPPORTED, true)) {
+            return null;
+        }
+        $dims = @getimagesizefromstring($bytes);
+        if ($dims === false || !$this->fitsBitmaps((int) $dims[0] * (int) $dims[1] * ($orientation >= 5 ? 2 : 1))) {
+            return null;
+        }
+        $img = @imagecreatefromstring($bytes);
+        if ($img === false) {
+            return null;
+        }
+        $img = $this->applyOrientation($img, $orientation);
+        if ($img === null) {
+            return null;
+        }
+        if (in_array($ext, ['png', 'webp', 'gif'], true)) {
+            imagealphablending($img, false);
+            imagesavealpha($img, true);
+        }
+        $out = $this->encode($img, $ext, max($this->defaultQuality, self::ORIENT_MIN_QUALITY));
+        unset($img);
+
+        return $out !== '' ? $out : null;
+    }
+
+    /**
+     * Display dimensions of a stored picture: Orientation 5 to 8 turn it by a quarter, so width
+     * and height swap; 1 to 4 keep them (mirror, half turn).
+     *
+     * @return array{0: int, 1: int}
+     */
+    public static function orientedSize(int $width, int $height, int $orientation): array
+    {
+        return self::validOrientation($orientation) >= 5 ? [$height, $width] : [$width, $height];
+    }
+
+    /** An EXIF Orientation from 1 to 8; anything else reads as 1 (as stored). */
+    private static function validOrientation(int $orientation): int
+    {
+        return $orientation >= 1 && $orientation <= 8 ? $orientation : 1;
+    }
+
+    /**
+     * Turns and mirrors the decoded pixels from stored to display orientation (EXIF 2.3, tag
+     * 0x0112). `imagerotate()` turns counter-clockwise: 270 is a quarter turn clockwise. Mirrors
+     * and the half turn work in place; a quarter turn returns a new image, the stored one is
+     * freed. Null only when GD fails to turn.
+     */
+    private function applyOrientation(\GdImage $img, int $orientation): ?\GdImage
+    {
+        switch ($orientation) {
+            case 2: imageflip($img, IMG_FLIP_HORIZONTAL); return $img;
+            case 3: imageflip($img, IMG_FLIP_BOTH);       return $img;
+            case 4: imageflip($img, IMG_FLIP_VERTICAL);   return $img;
+            case 5: imageflip($img, IMG_FLIP_HORIZONTAL); $angle = 90;  break; // transpose
+            case 6:                                        $angle = 270; break; // a quarter clockwise
+            case 7: imageflip($img, IMG_FLIP_HORIZONTAL); $angle = 270; break; // transverse
+            case 8:                                        $angle = 90;  break; // a quarter counter-clockwise
+            default: return $img;
+        }
+        $turned = imagerotate($img, $angle, 0);
+        unset($img);
+
+        return $turned === false ? null : $turned;
     }
 
     /**
@@ -171,25 +275,35 @@ final class GdImageProcessor implements ImageProcessor
      * the allocator reuses them — a `(true)`-based check refuses images that process
      * fine (DMS-MEM-001, review 2026-07-16).
      *
+     * `$sw`/`$sh` are the DISPLAY dimensions; `$turns` adds the second full-size bitmap a quarter
+     * turn holds while it runs (ADR-016 addendum 2026-12-26).
+     *
      * @param list<VariantSpec> $specs
      */
-    private function fitsMemory(int $sw, int $sh, array $specs): bool
+    private function fitsMemory(int $sw, int $sh, array $specs, bool $turns = false): bool
     {
-        $limit = $this->memoryLimitBytes();
-        if ($limit <= 0) {
-            return true; // -1 = unlimited
-        }
-
         $largestDest = 0;
         foreach ($specs as $spec) {
             [$destW, $destH] = $this->geometry($sw, $sh, $spec);
             $largestDest = max($largestDest, $destW * $destH);
         }
 
-        $needed    = ($sw * $sh + 2 * $largestDest) * 5;
+        return $this->fitsBitmaps($sw * $sh * ($turns ? 2 : 1) + 2 * $largestDest);
+    }
+
+    /**
+     * Whether bitmaps of `$pixels` pixels in all (~5 bytes each incl. overhead) fit the remaining
+     * `memory_limit` with a 20% margin; an unlimited limit (-1) always fits.
+     */
+    private function fitsBitmaps(int $pixels): bool
+    {
+        $limit = $this->memoryLimitBytes();
+        if ($limit <= 0) {
+            return true; // -1 = unlimited
+        }
         $available = $limit - memory_get_usage(false);
 
-        return $needed <= (int) ($available * 0.8);
+        return $pixels * 5 <= (int) ($available * 0.8);
     }
 
     /** `memory_limit` in bytes; 0 = unlimited. Parses the K/M/G shorthand. */

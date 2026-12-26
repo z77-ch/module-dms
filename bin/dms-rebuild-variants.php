@@ -4,7 +4,10 @@
  * Recompute the image variants of the documents already in the DMS — a thin wrapper around
  * {@see \Z77\Module\Dms\Services\VariantRebuild} (documents.md DMS-VARIANT-QUALITY-001). Use it
  * after `dmsConfig['imageVariantQuality']`, a profile's sizes or `q`, or a folder's profile
- * changed, and once after the update that made JPEG variants progressive.
+ * changed, once after the update that made JPEG variants progressive, and once after the update
+ * that delivers public image originals without metadata (ADR-016 addendum 2026-12-26): it turns
+ * the variants of photos whose EXIF Orientation is not 1, corrects their stored dimensions, and
+ * removes a static copy of a public original that still carries the original's metadata.
  *
  * Run from the PROJECT root (the installation whose data/ holds the documents):
  *
@@ -13,6 +16,8 @@
  *   php vendor/z77/module-dms/bin/dms-rebuild-variants.php --id=42      one document only
  *
  * Originals, addresses and access stay as they are. A second `--apply` changes nothing.
+ * A row ending in «original copy: stale» names a static copy under public/media that the
+ * trial run would remove; «removed» that `--apply` did. Only that file goes, nothing else.
  *
  * Exit codes: 0 = ran (also when nothing changed), 1 = it could not run or a document failed.
  */
@@ -58,6 +63,7 @@ try {
 
 $kb     = static fn (int $bytes): string => number_format($bytes / 1024, 0, '.', "'") . ' KB';
 $counts = [];
+$copies = 0;
 $before = 0;
 $after  = 0;
 foreach ($rows as $row) {
@@ -70,6 +76,13 @@ foreach ($rows as $row) {
     } elseif ($row['error'] !== '') {
         $line .= '  ' . $row['error'];
     }
+    if (($row['orientation'] ?? 1) !== 1) {
+        $line .= '  (orientation ' . $row['orientation'] . ')';
+    }
+    if (($row['copy'] ?? '') !== '') {
+        $copies++;
+        $line .= '  original copy: ' . $row['copy'];
+    }
     echo $line . "\n";
 }
 
@@ -80,6 +93,9 @@ foreach ($counts as $status => $n) {
 echo 'dms-rebuild-variants: ' . count($rows) . ' image document(s)' . ($parts !== [] ? ' — ' . implode(', ', $parts) : '') . "\n";
 if ($before > 0 || $after > 0) {
     echo '  variants of the changed documents: ' . $kb($before) . ' -> ' . $kb($after) . "\n";
+}
+if ($copies > 0) {
+    echo '  static copies of public originals not delivered as they are now: ' . $copies . ($apply ? ' removed' : '') . "\n";
 }
 echo $apply
     ? "  written.\n"

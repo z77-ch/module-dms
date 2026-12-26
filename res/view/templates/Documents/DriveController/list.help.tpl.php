@@ -60,6 +60,8 @@
     <li><strong>Versiegelt</strong>: nie öffentlich; auch kein Unterordner darunter kann öffentlich werden.</li>
 </ul>
 <p>Ohne eigene Einstellung erbt ein Ordner oder eine Datei den Modus vom Ordner darüber; das Menü ⋮ zeigt, was tatsächlich gilt. Den Modus und die Rechte änderst du mit <strong>Bearbeiten</strong>.</p>
+<p><strong>Bilder im Web ohne Metadaten:</strong> Ein öffentliches Bild geht ohne die versteckten Angaben der Kamera ins Web (Aufnahmeort, Gerät, Datum, Copyright). Ein Handyfoto steht dabei richtig herum, die Farben bleiben. In der Ablage selbst bleibt das Original unverändert: Öffnen und Download mit Login liefern es mit allen Angaben.</p>
+<p>Bilder in den Formaten HEIC, AVIF und TIFF lassen sich nicht ohne Metadaten ausliefern, ebenso beschädigte Bilddateien. Ihr Original ist darum auch in einem öffentlichen Ordner nicht im Web abrufbar; die Zeile und die Vorschau zeigen <strong>Original nicht öffentlich abrufbar</strong>, ein Bildfeld der Website nimmt so ein Bild nicht an. Abhilfe: das Bild als JPEG, PNG oder WebP speichern und neu hochladen.</p>
 
 <h3>Grosse Videos und Downloads</h3>
 <p><strong>Öffnen</strong> spielt Video und Audio im Browser ab. Formate, die ein Browser nicht abspielen kann (z.B. WMV, AVI, MKV), zeigen einen Hinweis und einen Download. Grosse Dateien kommen beim <strong>Download</strong> in Stücken herunter; der Fortschritt steht im Meldungsbereich.</p>
