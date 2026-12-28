@@ -75,7 +75,7 @@ final class ChunkedUploadService
      * @param \Closure      $requireWrite    fn(int $folderId): void — throws unless the session principal may write
      * @param \Closure      $owner           fn(): string — stable key of the session identity, '' = nobody
      * @param \Closure      $store           fn(UploadedFile $file, int $folderId, bool $overwrite,
-     *                                       bool $showOriginal, ?UploadedFile $poster): Document
+     *                                       bool $showOriginal, ?UploadedFile $poster, bool $adjustEach): Document
      * @param int           $maxOpenPerOwner open uploads per identity; begin refuses one more (429)
      * @param \Closure|null $freeSpace       fn(string $dir): float|false — free bytes on the disk of
      *                                       `$dir`; null = `disk_free_space()` (the harness simulates a full disk)
@@ -117,13 +117,13 @@ final class ChunkedUploadService
                 $user = DI::getAuthService()->getCurrentUser();
                 return $user !== null && $user->isLoggedIn() ? $user->getRealm() . ':' . $user->getId() : '';
             },
-            static function (UploadedFile $file, int $folderId, bool $overwrite, bool $showOriginal, ?UploadedFile $poster): Document {
+            static function (UploadedFile $file, int $folderId, bool $overwrite, bool $showOriginal, ?UploadedFile $poster, bool $adjustEach = false): Document {
                 // createdBy/owner are backend ids (Principal::fromAuthUser) — a member's
                 // string id is a different id space and must not land there.
                 $user      = DI::getAuthService()->getCurrentUser();
                 $createdBy = $user !== null && $user->isBackendRealm() && is_int($user->getId()) ? $user->getId() : null;
 
-                return UploadService::create()->saveAssembled($file, $folderId, $showOriginal, $createdBy, $overwrite, $poster);
+                return UploadService::create()->saveAssembled($file, $folderId, $showOriginal, $createdBy, $overwrite, $poster, $adjustEach);
             },
             $open > 0 ? $open : self::DEFAULT_MAX_OPEN_PER_OWNER,
         );
@@ -161,7 +161,7 @@ final class ChunkedUploadService
      * @throws ChunkUploadException readable refusal
      * @throws \Z77\Core\Exception\NotFoundException no `write` on the folder
      */
-    public function begin(int $folderId, string $name, int $size, bool $overwrite = false, bool $showOriginal = false): string
+    public function begin(int $folderId, string $name, int $size, bool $overwrite = false, bool $showOriginal = false, bool $adjustEach = false): string
     {
         ($this->requireWrite)($folderId);
 
@@ -221,6 +221,7 @@ final class ChunkedUploadService
             'created'      => gmdate('c'),
             'overwrite'    => $overwrite,
             'showOriginal' => $showOriginal,
+            'adjustEach'   => $adjustEach,
             'received'     => [],
         ];
         if (@file_put_contents($dir . '/' . self::MANIFEST, json_encode($manifest, JSON_UNESCAPED_UNICODE), LOCK_EX) === false) {
@@ -354,7 +355,7 @@ final class ChunkedUploadService
 
                 $file = new UploadedFile((string) $m['name'], $data, (int) $m['size']);
                 try {
-                    $doc = ($this->store)($file, (int) $m['folderId'], $overwrite ?? (bool) $m['overwrite'], (bool) $m['showOriginal'], $poster);
+                    $doc = ($this->store)($file, (int) $m['folderId'], $overwrite ?? (bool) $m['overwrite'], (bool) $m['showOriginal'], $poster, (bool) ($m['adjustEach'] ?? false));
                     return [$doc, null, true];
                 } catch (NameConflictException $e) {
                     return [null, $e, false];

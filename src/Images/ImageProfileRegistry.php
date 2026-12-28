@@ -142,4 +142,21 @@ final class ImageProfileRegistry
     {
         return array_keys($this->byPartition[$partitionIdent] ?? []);
     }
+
+    /**
+     * Whether any partition defines an image type (a profile with `format`) — the condition of
+     * the project check `dms.imaging` ({@see \Z77\Module\Dms\ProjectHealth\ImagingCheck}).
+     */
+    public function hasImageType(): bool
+    {
+        foreach ($this->byPartition as $profiles) {
+            foreach ($profiles as $profile) {
+                if ($profile->isImageType()) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 }

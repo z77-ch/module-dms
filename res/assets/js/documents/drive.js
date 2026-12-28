@@ -363,4 +363,186 @@
         e.preventDefault();
         chunkDownload(link);
     });
+
+    /* ── image types: upload target, «Bild anpassen», «Neu rechnen» (DMS-IMAGE-OUT-001 stage 5) ──
+     *
+     * Upload: each folder option of an image-type folder carries its line (`data-dms-image-type`,
+     * server-built). A change of the target shows «Bildtyp: …», offers «Bilder einzeln anpassen»
+     * and hides «Originalbild unverändert ausliefern» — or the reverse. Only the look follows: the
+     * server reads the folder's type again for every file and ignores what does not apply (Rule 7).
+     */
+    document.addEventListener('change', function (e) {
+        var select = e.target;
+        if (!select || select.id !== 'dms-upload-folder') return;
+        var form = select.closest('form');
+        if (!form) return;
+        var option = select.options[select.selectedIndex];
+        var type   = option ? option.getAttribute('data-dms-image-type') : null;
+        var hint   = form.querySelector('[data-dms-image-type-hint]');
+        var text   = form.querySelector('[data-dms-image-type-text]');
+        var adjust = form.querySelector('[data-dms-upload-adjust]');
+        var orig   = form.querySelector('[data-dms-upload-original]');
+        if (text) text.textContent = type || '';
+        if (hint) hint.hidden = !type;
+        if (adjust) adjust.hidden = !type;
+        if (orig) orig.hidden = !!type;
+        // A hidden switch sends nothing: the upload reads checked boxes only.
+        [[adjust, !type], [orig, !!type]].forEach(function (pair) {
+            var box = pair[0] && pair[0].querySelector('input[type=checkbox]');
+            if (box && pair[1]) box.checked = false;
+        });
+    });
+
+    /* «Bilder einzeln anpassen»: every saved picture of the run answers a `dms-adjust` command
+     * {id, url}. The upload runs its commands once at the end, one after the other: the ids are
+     * collected and the dialog opens once, for all of them («1 von 3», «Nächstes Bild»). */
+    var adjustQueue = null;
+
+    function fetchReady() {
+        return !!(window._Z77 && _Z77.core && _Z77.core.fetch);
+    }
+
+    if (fetchReady()) {
+        _Z77.core.fetch.registerCommand('dms-adjust', function (cmd) {
+            var id = parseInt(cmd && cmd.id, 10);
+            if (!(id > 0) || typeof cmd.url !== 'string') return;
+            if (adjustQueue === null) {
+                adjustQueue = { url: cmd.url, ids: [] };
+                setTimeout(function () {
+                    var q = adjustQueue;
+                    adjustQueue = null;
+                    _Z77.core.fetch.get(q.url + '?ids=' + q.ids.join(','));
+                }, 0);
+            }
+            if (adjustQueue.ids.indexOf(id) === -1) adjustQueue.ids.push(id);
+        });
+
+        _Z77.core.fetch.registerCommand('dms-recompute', function (cmd) {
+            recompute(cmd);
+        });
+    }
+
+    /* «Neu rechnen»: after a move of several documents, a folder move or a folder's profile
+     * change, and from the list's waiting bar. ONE request per document in turn, in a window
+     * like the upload queue: «Neu rechnen · 12 von 200», a row per document done. × closes the
+     * window and stops after the document under way; the rest keeps its mark, and the bar
+     * offers it again. At the end the panes are refreshed once. Text only (textContent). */
+    var recomputing = null;
+
+    function el(tag, cls, text) {
+        var node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+
+    var RECOMPUTE_LABELS = {
+        changed:      'neu gerechnet',
+        unchanged:    'war schon aktuell',
+        skipped:      'übersprungen',
+        collision:    'Name schon vergeben',
+        'no-original': 'Original fehlt',
+        'not-image':  'kein Bild'
+    };
+
+    function recompute(spec) {
+        if (!fetchReady() || !_Z77.core.windows || !_Z77.core.windows.openNode) return;
+        if (!spec || typeof spec.url !== 'string' || !Array.isArray(spec.ids)) return;
+        if (recomputing && recomputing.win && recomputing.win.isConnected) {
+            _Z77.core.windows.front(recomputing.win);
+            return;
+        }
+        var ids = spec.ids.map(function (v) { return parseInt(v, 10); }).filter(function (v) { return v > 0; });
+        if (!ids.length) return;
+
+        var panel   = el('div', 'z77-upload-queue');
+        var summary = el('p', 'z77-upload__summary');
+        var bar     = el('span', 'z77-upload__bar');
+        var fill    = el('span', 'z77-upload__bar-fill');
+        var current = el('span', 'z77-upload__count', 'rechnet …');
+        var list    = el('ul', 'z77-upload__list');
+        bar.setAttribute('aria-hidden', 'true');
+        bar.appendChild(fill);
+        summary.appendChild(bar);
+        summary.appendChild(current);
+        panel.appendChild(summary);
+        panel.appendChild(list);
+
+        var count = el('span', '', '0 von ' + ids.length);
+        var title = el('span', '', 'Neu rechnen · ');
+        title.appendChild(count);
+
+        var run = recomputing = { win: _Z77.core.windows.openNode(panel, { title: title, width: '40rem' }) };
+        var at = 0, done = 0;
+
+        function row(name, state, label, message) {
+            var li = el('li', 'z77-upload-row z77-upload-row--' + state);
+            li.appendChild(el('span', 'z77-upload-row__name', name));
+            var status = el('span', 'z77-upload-row__status');
+            var icon = el('span', 'z77-upload-row__icon', state === 'done' ? '✓' : (state === 'error' ? '!' : ''));
+            icon.setAttribute('aria-hidden', 'true');
+            icon.hidden = state === 'skipped';
+            status.appendChild(icon);
+            status.appendChild(el('span', '', label));
+            li.appendChild(status);
+            var progress = el('span', 'z77-upload-row__progress');
+            var f = el('span', 'z77-upload-row__fill');
+            f.style.width = '100%';
+            progress.appendChild(f);
+            li.appendChild(progress);
+            if (message) li.appendChild(el('span', 'z77-upload-row__message', message));
+            list.appendChild(li);
+        }
+
+        function step() {
+            done = at;
+            count.textContent = done + ' von ' + ids.length;
+            fill.style.width = Math.round(done * 100 / ids.length) + '%';
+            if (!run.win.isConnected || at >= ids.length) return finish();
+            send(ids[at], 0);
+        }
+
+        function send(id, tries) {
+            _Z77.core.fetch.post(spec.url, { id: id }).then(function (env) {
+                var data = (env && env.data) || {};
+                if (env && env.status === 'busy' && tries < 5 && run.win.isConnected) {
+                    current.textContent = 'wartet auf eine andere Berechnung …';
+                    setTimeout(function () { send(id, tries + 1); }, 2000);
+                    return;
+                }
+                current.textContent = 'rechnet …';
+                var name = typeof data.name === 'string' && data.name !== '' ? data.name : ('Dokument ' + id);
+                if (env && env.status === 'success') {
+                    var good = data.status === 'changed' || data.status === 'unchanged';
+                    row(name, good ? 'done' : 'skipped', RECOMPUTE_LABELS[data.status] || String(data.status || ''),
+                        good ? '' : String(data.reason || ''));
+                } else {
+                    row(name, 'error', 'nicht gerechnet', String(data.message || ''));
+                }
+                at++;
+                step();
+            }, function () {
+                row('Dokument ' + id, 'error', 'nicht gerechnet', 'Verbindungsfehler');
+                at++;
+                step();
+            });
+        }
+
+        function finish() {
+            if (recomputing === run) recomputing = null;
+            current.textContent = at >= ids.length ? 'fertig' : 'angehalten';
+            if (typeof spec.pane === 'string' && spec.pane !== '') _Z77.core.fetch.get(spec.pane);
+        }
+
+        step();
+    }
+
+    document.addEventListener('click', function (e) {
+        var button = e.target.closest && e.target.closest('[data-dms-recompute]');
+        if (!button || !button.closest('[data-drive-scope]')) return;
+        e.preventDefault();
+        var spec = null;
+        try { spec = JSON.parse(button.getAttribute('data-dms-recompute') || 'null'); } catch (err) { spec = null; }
+        if (spec) recompute(spec);
+    });
 }());

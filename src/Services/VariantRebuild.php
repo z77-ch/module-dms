@@ -23,6 +23,11 @@ use Z77\Module\Dms\Images\DocumentKind;
  * (written before, with the original's metadata) — that one file per document, compared by
  * bytes, never a directory ({@see DocumentService::staleOriginalCopy()}).
  *
+ * Image types (DMS-IMAGE-OUT-001): a picture in an image-type folder is decided by its record;
+ * `$reencode` forces the computation, `reason` says why a row changes, and a picture whose
+ * address collides with another of its folder is reported ({@see SaveService::REBUILD_COLLISION})
+ * and left untouched — not a failure.
+ *
  * Not a DI singleton (placement decision B): built once via {@see create()}.
  */
 final class VariantRebuild
@@ -51,11 +56,12 @@ final class VariantRebuild
      *
      * `copy` names a static copy of the original under `public/media` that is not what public
      * delivery hands out now: {@see COPY_STALE} in the trial run, {@see COPY_REMOVED} with
-     * `$apply`, '' when there is none.
+     * `$apply`, '' when there is none. `$reencode` recomputes the image-type variants even when
+     * their record matches (an engine update the owner wants to see); `reason` names why.
      *
-     * @return list<array{id: int, name: string, status: string, before: array<string, int>, after: array<string, int>, orientation: int, copy: string, error: string}>
+     * @return list<array{id: int, name: string, status: string, before: array<string, int>, after: array<string, int>, orientation: int, copy: string, error: string, reason: string}>
      */
-    public function run(bool $apply, ?int $onlyId = null): array
+    public function run(bool $apply, ?int $onlyId = null, bool $reencode = false): array
     {
         $docs = $onlyId !== null ? array_filter([$this->documents->get($onlyId)]) : $this->documents->listAll();
         usort($docs, static fn (Document $a, Document $b): int => (int) $a->getId() <=> (int) $b->getId());
@@ -65,12 +71,13 @@ final class VariantRebuild
             if (!(DocumentKind::tryFrom($doc->getKind())?->hasImageVariants() ?? false)) {
                 continue;
             }
-            $row = ['id' => (int) $doc->getId(), 'name' => $doc->getOriginalName(), 'status' => self::FAILED, 'before' => [], 'after' => [], 'orientation' => 1, 'copy' => '', 'error' => ''];
+            $row = ['id' => (int) $doc->getId(), 'name' => $doc->getOriginalName(), 'status' => self::FAILED, 'before' => [], 'after' => [], 'orientation' => 1, 'copy' => '', 'error' => '', 'reason' => ''];
             try {
                 $row = $this->saves->rebuildVariants(
                     $doc,
                     $apply,
                     fn (Document $d) => $this->documents->invalidateMaterialized($d),
+                    $reencode,
                 ) + $row;
                 if ($this->documents->staleOriginalCopy($doc, $apply)) {
                     $row['copy'] = $apply ? self::COPY_REMOVED : self::COPY_STALE;

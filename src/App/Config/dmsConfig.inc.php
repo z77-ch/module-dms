@@ -59,6 +59,18 @@ return [
     // already stored follow with `php vendor/z77/module-dms/bin/dms-rebuild-variants.php`.
     'imageVariantQuality' => 90,
 
+    // Image types (DMS-IMAGE-OUT-001): a profile in `imageProfilesConfig.inc.php` that names a
+    // `format` (jpg | webp | png). This is level 1 of their output settings, once per installation:
+    // the base quality per lossy output format (integers from 1 to 100, both formats present) and the
+    // sharpening step (none | light | medium | strong). An image type records only its deviation, a
+    // person may deviate per image; the lower level wins. Legacy profiles (no `format`) and the
+    // Drive's own previews never read it — they keep `imageVariantQuality` above. A project that
+    // overrides this file without the key gets these values. Malformed values throw, nothing is cast.
+    'imageTypeDefaults' => [
+        'quality' => ['jpg' => 60, 'webp' => 75],
+        'sharpen' => 'medium',
+    ],
+
     // Chunked upload (F3, a client project 2026-10-31): a file bigger than one request may be
     // (host cap — cyon 500 MB — and PHP's upload_max_filesize / post_max_size) goes up in
     // pieces of this size ({@see \Z77\Module\Dms\Services\ChunkedUploadService}). Clamped
@@ -110,6 +122,10 @@ return [
 
     // An account is gone, its ZIP bundles go with it (kernel `AccountRemovedListeners`).
     'accountRemovedListeners' => [\Z77\Module\Dms\Services\ZipBundleAccountListener::class],
+
+    // Health check `dms.imaging` (DMS-IMAGE-OUT-001, image-tool bauplan §12): open only while an
+    // image type is configured — no colour-converting engine, or max_execution_time below 300 s.
+    'projectChecks' => [\Z77\Module\Dms\ProjectHealth\ImagingCheck::class],
 
     // A host page uses the ZIP through its own controller (`Ui\ZipBundleTrait`). Each of these
     // is opt-in, null = as without; FQCN of an invokable with no constructor argument, the style

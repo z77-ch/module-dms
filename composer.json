@@ -29,7 +29,8 @@
     "require": {
         "php": ">=8.2",
         "ext-gd": "*",
-        "z77/kernel": "^2.0"
+        "z77/kernel": "^2.0",
+        "z77/imaging": "^2.0"
     },
     "support": {
         "issues": "https://github.com/z77-ch/z77-framework/issues",

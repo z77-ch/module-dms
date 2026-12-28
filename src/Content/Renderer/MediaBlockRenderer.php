@@ -2,8 +2,8 @@
 
 namespace Z77\Module\Dms\Content\Renderer;
 
-use Z77\Module\Dms\Entities\Document;
 use Z77\Module\Dms\Images\DocumentKind;
+use Z77\Module\Dms\Images\MediaSrcset;
 use Z77\Module\Dms\Services\DocumentService;
 use Z77\Shared\Content\BlockRenderer;
 use Z77\Shared\Content\BlockSchemaValidator;
@@ -28,12 +28,6 @@ abstract class MediaBlockRenderer implements BlockRenderer
     /** The picker scope a `document` field of these blocks asks for (bauplan decision 3). */
     protected const ACCEPT = 'image';
 
-    /** The proportional size ladder of every image (ImageProfileRegistry `admin`). */
-    private const LADDER = ['s', 'm', 'l', 'xl'];
-
-    /** Below this width the variants are no content image: the original joins the srcset. */
-    private const CONTENT_WIDTH = 1024;
-
     /**
      * Renderers are stateless and built with no arguments (BlockRegistry::assemble()), and
      * DocumentService is no DI service (built on demand, decision B) — so the service is
@@ -41,9 +35,17 @@ abstract class MediaBlockRenderer implements BlockRenderer
      */
     private static ?DocumentService $documents = null;
 
+    /** The srcset rule shared with the `mediaSrcset()` helper, built on first use. */
+    private static ?MediaSrcset $srcsets = null;
+
     protected static function documents(): DocumentService
     {
         return self::$documents ??= DocumentService::create();
+    }
+
+    private static function srcsets(): MediaSrcset
+    {
+        return self::$srcsets ??= new MediaSrcset(self::documents());
     }
 
     /** The `document` field descriptor of these blocks. */
@@ -54,8 +56,9 @@ abstract class MediaBlockRenderer implements BlockRenderer
 
     /**
      * `<img>` of a DMS image, or '' when the id does not name a publicly delivered image.
-     * `srcset` over the variants of the same proportions (the `s/m/l/xl` ladder and a
-     * project profile's width-only sizes; a crop never), `sizes` from the caller,
+     * `srcset` per {@see MediaSrcset::candidates()} — an image-type document: the type's sizes
+     * (cropped to the slot's aspect), '' when one is missing; a legacy document: the variants
+     * of the original's proportions (a crop never) — `sizes` from the caller,
      * `width`/`height` of the `src` variant (reserves the box, no layout shift), lazy.
      *
      * @param int $target the width the plain `src` should have (a browser without srcset)
@@ -72,7 +75,10 @@ abstract class MediaBlockRenderer implements BlockRenderer
             return '';
         }
 
-        $candidates = $this->candidates($docs, $doc);
+        $candidates = self::srcsets()->candidates($doc);
+        if ($candidates === null) {
+            return ''; // an image-type document without its sizes: never the original instead
+        }
         if ($candidates === []) {
             // No measured size (an SVG, a legacy record): the original alone.
             $url = $docs->publicUrl($doc);
@@ -100,51 +106,6 @@ abstract class MediaBlockRenderer implements BlockRenderer
             . ' srcset="' . $srcset . '" sizes="' . $this->attr($sizes) . '"'
             . $this->dimensions($src['w'], $src['h'])
             . ' alt="' . $this->attr($alt) . '" loading="lazy" decoding="async">';
-    }
-
-    /**
-     * The srcset candidates, ascending by width, one per width: every variant with the
-     * original's proportions — a `cover` crop of a project profile would show another
-     * picture at another width. When those stop short of a content image while the
-     * original is larger (original preserved: only the thumbnail exists), the original
-     * joins them.
-     *
-     * @return list<array{url: string, w: int, h: int}>
-     */
-    private function candidates(DocumentService $docs, Document $doc): array
-    {
-        $width  = (int) $doc->getWidth();
-        $height = (int) $doc->getHeight();
-        $byWidth = [];
-
-        foreach ($doc->getVariants() as $name => $meta) {
-            $w = is_array($meta) ? (int) ($meta['w'] ?? 0) : 0;
-            $h = is_array($meta) ? (int) ($meta['h'] ?? 0) : 0;
-            if ($w <= 0 || $h <= 0 || isset($byWidth[$w])) {
-                continue;
-            }
-            $sameShape = $width > 0 && $height > 0
-                ? abs($w / $h - $width / $height) <= 0.02 * ($width / $height)
-                : in_array((string) $name, self::LADDER, true);
-            if (!$sameShape) {
-                continue;
-            }
-            $url = $docs->publicUrl($doc, (string) $name);
-            if ($url !== null) {
-                $byWidth[$w] = ['url' => $url, 'w' => $w, 'h' => $h];
-            }
-        }
-
-        $largest = $byWidth === [] ? 0 : max(array_keys($byWidth));
-        if ($byWidth !== [] && $largest < self::CONTENT_WIDTH && $width > $largest && $height > 0) {
-            $url = $docs->publicUrl($doc);
-            if ($url !== null) {
-                $byWidth[$width] = ['url' => $url, 'w' => $width, 'h' => $height];
-            }
-        }
-
-        ksort($byWidth);
-        return array_values($byWidth);
     }
 
     private function dimensions(?int $width, ?int $height): string

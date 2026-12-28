@@ -1,0 +1,369 @@
+<?php
+namespace Z77\Module\Dms\Ui;
+
+use Z77\Core\DI,
+    Z77\Core\Exception\NotFoundException,
+    Z77\Core\Http\Response\BytesResponse,
+    Z77\Core\Http\Response\FetchResponse,
+    Z77\Core\Http\Response\HtmlResponse,
+    Z77\Shared\Attributes\Fetch,
+    Z77\Shared\Attributes\HttpMethod,
+    Z77\Shared\Upload\ImageHint,
+    Z77\Module\Dms\Entities\Document,
+    Z77\Module\Dms\Images\ComputationBusy,
+    Z77\Module\Dms\Images\ImageProfile,
+    Z77\Module\Dms\Services\ImageAdjustRefused,
+    Z77\Module\Dms\Services\ImageAdjustService
+;
+
+/**
+ * «Bild anpassen» in the Drive (DMS-IMAGE-OUT-001 stage 5, image-tool-bauplan §8, §10, board
+ * «Bildwerkzeug Drive» 3a / 3b): the dialog with its two steps — «Ausschnitt wählen» on a large
+ * picture of its own, then «Vorschau», the comparison of the cropped original with our version —
+ * and the requests behind it. Reached after an upload with «Bilder einzeln anpassen» on (the
+ * upload answer's `dms-adjust` command, one queue for the run: «2 von 10») and later from a
+ * document's details and ⋮ menu. Mounted with the Drive ({@see DriveControllerTrait}).
+ *
+ * Gates: every action needs `manage` on the document ({@see ImageAdjustService}, a denial reads
+ * as not found). The dialog is fetched (`#[Fetch]`); its POSTs carry the per-entity token AND
+ * pass the global CSRF gate (`#[Fetch]`, DMS-SEC-001). The two picture addresses (`adjust-stage`,
+ * `adjust-file`) are plain GETs an `<img>` can load — no state changes there besides the cache
+ * of the stage — and serve only files of the document's own preview directory by a name the
+ * service wrote.
+ *
+ * URL (host-relative): `drive/adjust?ids=&pos=` · `drive/adjust-apply` · `drive/adjust-preview`
+ * · `drive/adjust-stage?id=` · `drive/adjust-file?id=&f=` · `drive/adjust-discard`.
+ */
+trait ImageAdjustTrait
+{
+    /** The longest queue one upload run hands over (the upload component's own cap is far below). */
+    private const ADJUST_QUEUE_MAX = 200;
+
+    /** The dialog for picture `pos` of the queue `ids` (one id from a document, many after an upload). */
+    #[Fetch, HttpMethod('GET')]
+    protected function adjustAction(): HtmlResponse|FetchResponse
+    {
+        $request = DI::getRequest();
+        $ids     = $this->adjustQueue((string) ($request->getGetParameter('ids') ?? $request->getGetParameter('id') ?? ''));
+        if ($ids === []) {
+            return $this->fetchError('Kein Bild zum Anpassen gefunden.');
+        }
+        $pos = max(0, min(count($ids) - 1, (int) $request->getGetParameter('pos')));
+
+        try {
+            return $this->adjustDialog($ids, $pos);
+        } catch (NotFoundException) {
+            return $this->fetchError('Kein Bild zum Anpassen gefunden.');
+        }
+    }
+
+    /**
+     * «Übernehmen»: crop and values validated and computed ({@see ImageAdjustService::apply()}).
+     * Answers the next picture of the queue (the dialog stays, the panes behind refresh) or, at
+     * the end of the queue, the panes and the dialog closed. A refusal stays in the dialog.
+     */
+    #[Fetch, HttpMethod('POST')]
+    protected function adjustApplyAction(): HtmlResponse|FetchResponse
+    {
+        $body = DI::getRequest()->getJsonBody();
+        $id   = (int) ($body['id'] ?? 0);
+        $doc  = $this->readableDoc($id);
+        if ($doc === null) {
+            return $this->fetchError('Dokument nicht gefunden');
+        }
+        if (!DI::getCsrfService()->validateEntityToken(trim((string) ($body['entity_csrf'] ?? '')), 'document', $id)) {
+            return $this->fetchError('Invalid token');
+        }
+        $user = DI::getAuthService()->getCurrentUser();
+        $by   = $user !== null && $user->isBackendRealm() && is_int($user->getId()) ? $user->getId() : null;
+
+        try {
+            $doc = ImageAdjustService::create()->apply(
+                $id,
+                $this->adjustCrop($body),
+                (string) ($body['format'] ?? ''),
+                (string) ($body['quality'] ?? ''),
+                (string) ($body['sharpen'] ?? ''),
+                (string) ($body['seen_at'] ?? ''),
+                $by,
+            );
+        } catch (ImageAdjustRefused $e) {
+            // The dialog stays open with what the person set; the reason in the flash.
+            $this->messageService->pushFlash('error', $e->getMessage());
+            return $this->fetch()->setStatus($e->kind === ImageAdjustRefused::STALE ? 'stale' : 'error')->setData(['message' => $e->getMessage()]);
+        } catch (ComputationBusy $e) {
+            return $this->fetchError($e->getMessage());
+        } catch (NotFoundException) {
+            return $this->fetchError('Bild anpassen nicht möglich (keine Verwaltungsrechte).');
+        } catch (\RuntimeException $e) {
+            error_log("[dms] adjust of document {$id}: " . $e->getMessage());
+            return $this->fetchError('Fassungen konnten nicht gerechnet werden. Das Bild bleibt, wie es war.');
+        }
+
+        $this->messageService->pushFlash('success', 'Bild «' . $doc->getDisplayName() . '» angepasst');
+        $ids  = $this->adjustQueue((string) ($body['ids'] ?? ''));
+        $next = array_search($id, $ids, true);
+        if ($next !== false && $next + 1 < count($ids)) {
+            try {
+                $response = $this->adjustDialog($ids, $next + 1);
+                foreach ($this->paneCommands($this->buildViewModel($doc->getFolderId(), $id)) as $command) {
+                    $action = $command['action'];
+                    unset($command['action']);
+                    $response->addCommand($action, $command);
+                }
+
+                return $response;
+            } catch (NotFoundException) {
+                // the next one went meanwhile: the run ends here
+            }
+        }
+
+        return $this->paneRefresh($doc->getFolderId(), $id);
+    }
+
+    /**
+     * The comparison for the dialog's values (step «Vorschau»): `success {original, ours}` with
+     * the two pictures' addresses and weights, `throttled {message}` when the person asked too
+     * often, an error otherwise. Nothing is stored on the document.
+     */
+    #[Fetch, HttpMethod('POST')]
+    protected function adjustPreviewAction(): FetchResponse
+    {
+        $body = DI::getRequest()->getJsonBody();
+        $id   = (int) ($body['id'] ?? 0);
+        if ($this->readableDoc($id) === null) {
+            return $this->fetchError('Dokument nicht gefunden');
+        }
+        if (!DI::getCsrfService()->validateEntityToken(trim((string) ($body['entity_csrf'] ?? '')), 'document', $id)) {
+            return $this->fetchError('Invalid token');
+        }
+
+        try {
+            $out = ImageAdjustService::create()->preview(
+                $id,
+                $this->adjustCrop($body),
+                (string) ($body['format'] ?? ''),
+                (string) ($body['quality'] ?? ''),
+                (string) ($body['sharpen'] ?? ''),
+            );
+        } catch (ImageAdjustRefused $e) {
+            return $this->fetch()->setStatus($e->kind === ImageAdjustRefused::THROTTLED ? 'throttled' : 'error')->setData(['message' => $e->getMessage()]);
+        } catch (ComputationBusy $e) {
+            return $this->fetch()->setStatus('busy')->setData(['message' => $e->getMessage()]);
+        } catch (NotFoundException) {
+            return $this->fetchError('Bild anpassen nicht möglich (keine Verwaltungsrechte).');
+        } catch (\RuntimeException $e) {
+            error_log("[dms] adjust preview of document {$id}: " . $e->getMessage());
+            return $this->fetch()->setStatus('error')->setData(['message' => 'Die Vorschau liess sich nicht rechnen.']);
+        }
+
+        $file = $this->groupBase() . '/drive/adjust-file?id=' . $id . '&f=';
+        $out['original']['url'] = $file . rawurlencode($out['original']['name']);
+        $out['ours']['url']     = $file . rawurlencode($out['ours']['name']);
+        unset($out['original']['name'], $out['ours']['name']);
+
+        return $this->fetch()->setStatus('success')->setData($out);
+    }
+
+    /** The picture of step 1 (whole picture, large box), computed once and kept with the preview files. */
+    #[HttpMethod('GET')]
+    protected function adjustStageAction(): BytesResponse
+    {
+        $id = (int) DI::getRequest()->getGetParameter('id');
+        if ($this->readableDoc($id) === null) {
+            throw new NotFoundException('Nicht gefunden.');
+        }
+        try {
+            $file = ImageAdjustService::create()->stage($id);
+        } catch (ImageAdjustRefused | ComputationBusy $e) {
+            throw new NotFoundException($e->getMessage());
+        }
+
+        return $this->bytes((string) file_get_contents($file['path']), 'ausschnitt', $file['mime']);
+    }
+
+    /** One file of the comparison, by the name the preview answer gave. */
+    #[HttpMethod('GET')]
+    protected function adjustFileAction(): BytesResponse
+    {
+        $id   = (int) DI::getRequest()->getGetParameter('id');
+        $name = (string) DI::getRequest()->getGetParameter('f');
+        if ($this->readableDoc($id) === null) {
+            throw new NotFoundException('Nicht gefunden.');
+        }
+        $file = ImageAdjustService::create()->file($id, $name); // gated, the name checked
+
+        return $this->bytes((string) file_get_contents($file['path']), 'vorschau', $file['mime']);
+    }
+
+    /** The dialog was closed or moved on without «Übernehmen»: its preview files go. */
+    #[Fetch, HttpMethod('POST')]
+    protected function adjustDiscardAction(): FetchResponse
+    {
+        $body = DI::getRequest()->getJsonBody();
+        $id   = (int) ($body['id'] ?? 0);
+        if ($this->readableDoc($id) === null) {
+            return $this->fetchError('Dokument nicht gefunden');
+        }
+        if (!DI::getCsrfService()->validateEntityToken(trim((string) ($body['entity_csrf'] ?? '')), 'document', $id)) {
+            return $this->fetchError('Invalid token');
+        }
+        try {
+            ImageAdjustService::create()->discard($id);
+        } catch (NotFoundException) {
+            return $this->fetchError('Dokument nicht gefunden');
+        }
+
+        return $this->fetch()->setStatus('success');
+    }
+
+    /**
+     * The dialog of one picture of the queue.
+     *
+     * @param list<int> $ids
+     * @throws NotFoundException
+     */
+    private function adjustDialog(array $ids, int $pos): HtmlResponse
+    {
+        $id    = $ids[$pos];
+        $state = ImageAdjustService::create()->state($id);
+        /** @var Document $doc */
+        $doc   = $state['doc'];
+        /** @var ImageProfile $type */
+        $type  = $state['type'];
+
+        $response = $this->html([
+            'adjust' => $state + [
+                'typeLabel'  => $this->imageTypeName($type),
+                'typeLine'   => $this->imageTypeLine($type),
+                'counter'    => count($ids) > 1 ? ($pos + 1) . ' von ' . count($ids) : '',
+                'file'       => $doc->getDisplayName() . ', ' . $doc->getWidth() . ' × ' . $doc->getHeight() . ' Pixel, ' . $this->humanSize($doc->getSizeBytes()),
+                'idsCsv'     => implode(',', $ids),
+                'pos'        => $pos,
+                'nextUrl'    => $pos + 1 < count($ids) ? $this->groupBase() . '/drive/adjust?ids=' . implode(',', $ids) . '&pos=' . ($pos + 1) : null,
+                'stageUrl'   => $this->groupBase() . '/drive/adjust-stage?id=' . $id,
+                'applyUrl'   => $this->groupBase() . '/drive/adjust-apply',
+                'previewUrl' => $this->groupBase() . '/drive/adjust-preview',
+                'discardUrl' => $this->groupBase() . '/drive/adjust-discard',
+                'entityCsrf' => DI::getCsrfService()->generateEntityToken('document', $id),
+                'qualities'  => ImageAdjustService::QUALITY_STEPS,
+            ],
+        ]);
+        $this->layoutManager->addPartials('_adjust', 'Documents/DriveController', self::DMS_NS);
+        $response->addCommand('load-script', [
+            'src'   => $this->layoutManager->resolveJsPath('documents/image-adjust', self::DMS_NS),
+            'init'  => 'dms-image-adjust',
+            'scope' => '[data-z77-popup-body]',
+        ]);
+
+        return $response;
+    }
+
+    /**
+     * The adjustable documents behind an `ids` CSV, in its order, de-duplicated and capped —
+     * readable, an image of an image-type folder, `manage` ({@see ImageAdjustService::offers()}).
+     *
+     * @return list<int>
+     */
+    private function adjustQueue(string $csv): array
+    {
+        $service = ImageAdjustService::create();
+        $ids     = [];
+        foreach (array_slice(array_values(array_unique(array_filter(array_map('intval', explode(',', $csv)), static fn (int $v): bool => $v > 0))), 0, self::ADJUST_QUEUE_MAX) as $id) {
+            $doc = $this->readableDoc($id);
+            if ($doc !== null && $service->offers($doc)) {
+                $ids[] = $id;
+            }
+        }
+
+        return $ids;
+    }
+
+    /** @return array<string, string>|null the posted crop fields, null when none came */
+    private function adjustCrop(array $body): ?array
+    {
+        $crop = [];
+        foreach (['x', 'y', 'w', 'h'] as $key) {
+            $value = $body['crop_' . $key] ?? null;
+            if ($value !== null && $value !== '') {
+                $crop[$key] = is_scalar($value) ? (string) $value : '';
+            }
+        }
+
+        return $crop === [] ? null : $crop + ['x' => '', 'y' => '', 'w' => '', 'h' => ''];
+    }
+
+    /**
+     * What the upload dialog and the details say about a folder's image type: «Kachel · 1100 ×
+     * 1600 · WebP», «Galerie · 3300 px breit · JPG» — the largest size, which is what a picture
+     * needs. The type has no label of its own in the config: its name, capitalised.
+     */
+    private function imageTypeLine(ImageProfile $type): string
+    {
+        $largest = null;
+        foreach ($type->variants as $spec) {
+            if ($largest === null || $spec->width > $largest->width) {
+                $largest = $spec;
+            }
+        }
+        $size = $largest === null ? '' : ($type->aspect() !== null && $largest->height !== null
+            ? $largest->width . ' × ' . $largest->height
+            : $largest->width . ' px breit');
+
+        return implode(' · ', array_filter([$this->imageTypeName($type), $size, self::FORMAT_LABELS[$type->format] ?? ''], static fn (string $s): bool => $s !== ''));
+    }
+
+    private function imageTypeName(ImageProfile $type): string
+    {
+        return mb_strtoupper(mb_substr($type->name, 0, 1)) . mb_substr($type->name, 1);
+    }
+
+    /** The upload component's hint for a target folder of this type (UPLOAD-IMAGE-001). */
+    private function imageHintOf(ImageProfile $type): ImageHint
+    {
+        $largest = null;
+        foreach ($type->variants as $spec) {
+            if ($largest === null || $spec->width > $largest->width) {
+                $largest = $spec;
+            }
+        }
+
+        return new ImageHint($largest?->width, $type->aspect() !== null ? $largest?->height : null, $type->format === 'jpg');
+    }
+
+    /**
+     * «Fassungen WebP 75 · Schärfe stark»: what the computed sizes of a picture are, read from its
+     * largest row (null when there is none).
+     */
+    private function imageOutputLine(Document $doc, ImageProfile $type): ?string
+    {
+        $row = null;
+        foreach ($type->variants as $name => $spec) {
+            $candidate = $doc->getVariants()[$name] ?? null;
+            if (is_array($candidate) && ($candidate['ext'] ?? null) !== null && ($row === null || (int) ($candidate['w'] ?? 0) > (int) ($row['w'] ?? 0))) {
+                $row = $candidate;
+            }
+        }
+        if ($row === null) {
+            return null;
+        }
+        $format = (string) $row['ext'];
+        $line   = (self::FORMAT_LABELS[$format] ?? strtoupper($format)) . (isset($row['q']) ? ' ' . (int) $row['q'] : '');
+        $steps  = $type->variants;
+        $sharp  = null;
+        foreach (array_keys($steps) as $name) {
+            $s = $doc->getVariants()[$name]['sharpen'] ?? null;
+            if (is_string($s) && $s !== 'none') {
+                $sharp = $s;
+            }
+        }
+
+        return $line . ' · Schärfe ' . (self::SHARPEN_LABELS[$sharp ?? 'none'] ?? 'keine');
+    }
+
+    /** The format names on screen. */
+    private const FORMAT_LABELS = ['jpg' => 'JPG', 'webp' => 'WebP', 'png' => 'PNG'];
+
+    /** The sharpening steps on screen (owner 2026-12-28: steps, no slider). */
+    private const SHARPEN_LABELS = ['none' => 'keine', 'light' => 'leicht', 'medium' => 'mittel', 'strong' => 'stark'];
+}

@@ -14,10 +14,17 @@
  *   php vendor/z77/module-dms/bin/dms-rebuild-variants.php              trial run, writes nothing
  *   php vendor/z77/module-dms/bin/dms-rebuild-variants.php --apply      write the changed variants
  *   php vendor/z77/module-dms/bin/dms-rebuild-variants.php --id=42      one document only
+ *   php vendor/z77/module-dms/bin/dms-rebuild-variants.php --reencode   image types: recompute even when the record matches
  *
  * Originals, addresses and access stay as they are. A second `--apply` changes nothing.
  * A row ending in «original copy: stale» names a static copy under public/media that the
  * trial run would remove; «removed» that `--apply` did. Only that file goes, nothing else.
+ *
+ * Image types (DMS-IMAGE-OUT-001): a picture in a folder whose image profile names a `format` is
+ * decided by its stored record (sizes, format, quality, sharpening, engine name, pipeline), so an
+ * engine version update rewrites nothing; `--reencode` forces it. The row names the reason. A
+ * `collision` row names two pictures of one folder on the same address: neither is touched until
+ * one is renamed.
  *
  * Exit codes: 0 = ran (also when nothing changed), 1 = it could not run or a document failed.
  */
@@ -40,22 +47,25 @@ use Z77\Core\Bootstrap;
 use Z77\Module\Dms\Services\SaveService;
 use Z77\Module\Dms\Services\VariantRebuild;
 
-$apply  = false;
-$onlyId = null;
+$apply    = false;
+$onlyId   = null;
+$reencode = false;
 foreach (array_slice($argv, 1) as $arg) {
     if ($arg === '--apply') {
         $apply = true;
+    } elseif ($arg === '--reencode') {
+        $reencode = true;
     } elseif (preg_match('/^--id=(\d+)$/', $arg, $m)) {
         $onlyId = (int) $m[1];
     } else {
-        fwrite(STDERR, "dms-rebuild-variants: unknown argument '{$arg}' (known: --apply, --id=N).\n");
+        fwrite(STDERR, "dms-rebuild-variants: unknown argument '{$arg}' (known: --apply, --id=N, --reencode).\n");
         exit(1);
     }
 }
 
 try {
     (new Bootstrap())->pullUpServices();
-    $rows = VariantRebuild::create()->run($apply, $onlyId);
+    $rows = VariantRebuild::create()->run($apply, $onlyId, $reencode);
 } catch (\Throwable $e) {
     fwrite(STDERR, 'dms-rebuild-variants: FAILED — ' . $e->getMessage() . "\n");
     exit(1);
@@ -69,12 +79,16 @@ $after  = 0;
 foreach ($rows as $row) {
     $counts[$row['status']] = ($counts[$row['status']] ?? 0) + 1;
     $line = sprintf('%6d  %-11s %s', $row['id'], $row['status'], $row['name']);
-    if ($row['status'] === SaveService::REBUILD_CHANGED) {
+    if ($row['status'] === SaveService::REBUILD_CHANGED && $row['after'] !== []) {
+        // An image type's trial run computes nothing: no sizes to compare, the reason says why.
         $before += array_sum($row['before']);
         $after  += array_sum($row['after']);
         $line   .= '  ' . $kb(array_sum($row['before'])) . ' -> ' . $kb(array_sum($row['after']));
     } elseif ($row['error'] !== '') {
         $line .= '  ' . $row['error'];
+    }
+    if (($row['reason'] ?? '') !== '') {
+        $line .= '  (' . $row['reason'] . ')';
     }
     if (($row['orientation'] ?? 1) !== 1) {
         $line .= '  (orientation ' . $row['orientation'] . ')';

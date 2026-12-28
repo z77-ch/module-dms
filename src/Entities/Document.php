@@ -83,6 +83,20 @@ class Document
     /** Generated derivatives: `{ name: {w, h, bytes} }`, for srcset. */
     private array $variants = [];
 
+    /**
+     * The image-type record (DMS-IMAGE-OUT-001, image-tool-bauplan §7) — server-controlled, no
+     * `#[Clean]`; empty = not computed as an image type (every legacy document, and a file an
+     * image-type folder does not compute: GIF, SVG, animated, a video's poster). Shape:
+     * `crop` (`{x, y, w, h}` in display orientation, null = whole picture), `cropAuto` (the
+     * centre crop of the normal upload, mark «Ausschnitt automatisch»), `choice` (a person's
+     * deviations only, {@see \Z77\Module\Dms\Images\ImageChoice}), `engine` / `engineVersion` /
+     * `pipeline` (what the stored variants were made with — absent while «Fassungen fehlen»),
+     * `colour` (false = colours not converted, GD), `by` / `at` (who set crop or choice last; the
+     * stale-edit stamp). Written by `SaveService` only; the marks are derived on display
+     * ({@see \Z77\Module\Dms\Images\ImageMarks}).
+     */
+    private array $image = [];
+
     /** Module-specific free data (e.g. invoice number) — avoids schema churn. */
     private array $meta = [];
 
@@ -153,6 +167,7 @@ class Document
     public function getProfile(): ?string { return $this->profile; }
     public function showOriginal(): bool { return $this->showOriginal; }
     public function getVariants(): array { return $this->variants; }
+    public function getImage(): array { return $this->image; }
     public function getMeta(): array { return $this->meta; }
     public function getAltMap(): array { return $this->alt; }
     public function getCaptionMap(): array { return $this->caption; }
@@ -192,6 +207,7 @@ class Document
     public function setProfile(?string $profile): void { $this->profile = $profile ?: null; }
     public function setShowOriginal(bool $showOriginal): void { $this->showOriginal = $showOriginal; }
     public function setVariants(mixed $variants): void { $this->variants = is_array($variants) ? $variants : []; }
+    public function setImage(mixed $image): void { $this->image = is_array($image) ? $image : []; }
     public function setMeta(mixed $meta): void { $this->meta = is_array($meta) ? $meta : []; }
     public function setAlt(mixed $alt): void { $this->alt = is_array($alt) ? $alt : []; }
     public function setCaption(mixed $caption): void { $this->caption = is_array($caption) ? $caption : []; }

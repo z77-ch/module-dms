@@ -145,6 +145,7 @@ final class UploadService
         ?int $createdBy = null,
         bool $overwrite = false,
         ?UploadedFile $poster = null,
+        bool $adjustEach = false,
     ): Document {
         // Upload = write into the target folder (a document always lives in a folder;
         // ADR-020/021 — SaveService additionally rejects the drive root as a target).
@@ -163,7 +164,7 @@ final class UploadService
             );
         }
 
-        return $this->store($file, $folderId, $profile, $showOriginal, $createdBy, $overwrite, $poster, true);
+        return $this->store($file, $folderId, $profile, $showOriginal, $createdBy, $overwrite, $poster, true, $adjustEach);
     }
 
     /**
@@ -186,6 +187,7 @@ final class UploadService
         ?int $createdBy = null,
         bool $overwrite = false,
         ?UploadedFile $poster = null,
+        bool $adjustEach = false,
     ): Document {
         $this->authz->require('folder', $folderId, 'write');
 
@@ -193,7 +195,7 @@ final class UploadService
             throw new \RuntimeException('UploadService: the assembled file is missing.');
         }
 
-        return $this->store($file, $folderId, null, $showOriginal, $createdBy, $overwrite, $poster, false);
+        return $this->store($file, $folderId, null, $showOriginal, $createdBy, $overwrite, $poster, false, $adjustEach);
     }
 
     /**
@@ -210,6 +212,7 @@ final class UploadService
         bool $overwrite,
         ?UploadedFile $poster,
         bool $isHttpUpload,
+        bool $adjustEach = false,
     ): Document {
         [$kind, $mime] = $this->classify($file);
 
@@ -240,6 +243,9 @@ final class UploadService
             showOriginal: $showOriginal,
             createdBy: $createdBy,
             posterBytes: $this->posterBytesFor($kind, $poster),
+            // «Bilder einzeln anpassen» (stage 5): read only where it means something — a
+            // transparent picture into a JPG type is then stored instead of refused.
+            adjustEach: $adjustEach,
         );
 
         $existing = $this->findLiveByName($folderId, $file->originalName);

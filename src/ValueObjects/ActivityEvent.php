@@ -30,6 +30,8 @@ final class ActivityEvent
     public const DOCUMENT_PURGED      = 'document.purged';
     public const DOCUMENT_MOVED       = 'document.moved';
     public const DOCUMENT_RENAMED     = 'document.renamed';
+    /** «Bild anpassen» applied: crop or format, quality, sharpening of an image-type picture (stage 5). */
+    public const DOCUMENT_IMAGE_ADJUSTED = 'document.image-adjusted';
 
     public const FOLDER_CREATED = 'folder.created';
     public const FOLDER_RENAMED = 'folder.renamed';

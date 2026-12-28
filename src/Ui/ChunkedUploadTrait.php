@@ -32,7 +32,7 @@ use Z77\Core\DI,
  *
  * Actions (URL = host controller URL + kebab action), all answer JSON:
  *
- *   POST chunk-begin   folder_id, name, size, [overwrite=1], [show_original=1]
+ *   POST chunk-begin   folder_id, name, size, [overwrite=1], [show_original=1], [adjust_each=1]
  *                      → {ok:true, uploadId, chunkBytes}
  *   POST chunk-append  upload_id, index, chunk (multipart file, exactly chunkBytes; the last the rest)
  *                      → {ok:true, received:<count>}
@@ -75,6 +75,7 @@ trait ChunkedUploadTrait
                 (int) $size,
                 (bool) $request->getPostParameter('overwrite'),
                 (bool) $request->getPostParameter('show_original'),
+                (bool) $request->getPostParameter('adjust_each'), // «Bilder einzeln anpassen» (stage 5)
             );
 
             return ['ok' => true, 'uploadId' => $uploadId, 'chunkBytes' => $service->chunkBytes()];
@@ -127,6 +128,11 @@ trait ChunkedUploadTrait
             );
 
             $answer   = ['ok' => true, 'status' => 'success', 'data' => ['id' => (int) $doc->getId(), 'name' => $doc->getOriginalName()]];
+            // Saved, but the image type's sizes are missing (DMS-IMAGE-OUT-001): the row says why.
+            $warning = \Z77\Module\Dms\Services\SaveService::imageFailure((int) $doc->getId());
+            if ($warning !== null) {
+                $answer['data']['warning'] = $warning;
+            }
             $commands = $this->chunkUploadCommands($doc);
             if ($commands !== []) {
                 $answer['commands'] = $commands;

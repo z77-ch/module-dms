@@ -35,5 +35,14 @@ final class SaveRequest
         // like an image. Consumed only when the kind {@see DocumentKind::acceptsPoster()};
         // ignored otherwise. Small (a downscaled JPEG), so it is passed as bytes.
         public readonly ?string $posterBytes = null,
+        // Image types (DMS-IMAGE-OUT-001, image-tool-bauplan §8). Set ONLY by server code from
+        // validated input, never taken from a request as is (Rule 7); without the switch «Bilder
+        // einzeln anpassen» neither is read from a request at all (the switch is stage 5).
+        // `imageChoice`: a person's format / quality / sharpening for this image (level 3).
+        // `adjustEach`: the switch is on — a transparent picture into a JPG type is then stored
+        // with its original and previews and without the type's sizes («Fassungen fehlen», the
+        // adjustment opens at once), instead of being refused (§15 Q2, board 2026-12-28).
+        public readonly ?\Z77\Module\Dms\Images\ImageChoice $imageChoice = null,
+        public readonly bool $adjustEach = false,
     ) {}
 }

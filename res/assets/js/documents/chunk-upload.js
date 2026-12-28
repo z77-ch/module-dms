@@ -17,6 +17,7 @@
  *       folderId,      // target folder
  *       overwrite,     // true = replace a same-named document (the user confirmed)
  *       showOriginal,  // optional, Drive flag
+ *       adjustEach,    // optional, Drive flag «Bilder einzeln anpassen» (the server decides what it means)
  *       poster,        // optional Blob (video poster frame), sent with finish
  *       onProgress,    // optional fn(loadedBytes, totalBytes)
  *       signal         // optional AbortSignal — aborts and removes the upload on the server
@@ -193,7 +194,8 @@ window.Z77ChunkUpload = (function () {
                     name:          file.name,
                     size:          String(file.size),
                     overwrite:     opts.overwrite ? '1' : null,
-                    show_original: opts.showOriginal ? '1' : null
+                    show_original: opts.showOriginal ? '1' : null,
+                    adjust_each:   opts.adjustEach ? '1' : null
                 }), signal);
             }, signal).then(function (answer) {
                 ctx.uploadId   = answer.uploadId;
@@ -312,6 +314,7 @@ window.Z77ChunkUpload = (function () {
                     folderId:     ctx.fields.folder_id,
                     overwrite:    ctx.overwrite,
                     showOriginal: !!ctx.fields.show_original,
+                    adjustEach:   !!ctx.fields.adjust_each,
                     poster:       ctx.extra.poster || null,
                     onProgress:   ctx.onProgress,
                     signal:       ctx.signal

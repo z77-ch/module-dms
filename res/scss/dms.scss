@@ -16,3 +16,5 @@
 @use 'components/tree';
 @use 'components/filelist';
 @use 'components/preview';
+// «Bild anpassen» (stage 5): the dialog in the host's popup, outside `.dms`.
+@use 'components/image-adjust';

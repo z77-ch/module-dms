@@ -57,6 +57,7 @@ trait DriveControllerTrait
 {
     use ChunkedUploadTrait;
     use ZipBundleTrait;
+    use ImageAdjustTrait;
 
     /** Namespace that owns the fragment's templates/JS/CSS (ADR-018). */
     private const DMS_NS = 'Z77\\Module\\Dms';
@@ -270,8 +271,51 @@ trait DriveControllerTrait
     {
         $commands   = $this->paneCommands($this->buildViewModel($doc->getFolderId(), (int) $doc->getId()));
         $commands[] = ['action' => 'close-modal'];
+        if (($adjust = $this->adjustCommand($doc)) !== null) {
+            $commands[] = $adjust;
+        }
 
         return $commands;
+    }
+
+    /**
+     * «Bilder einzeln anpassen» was on and the picture is an image type (stage 5): the upload
+     * answer asks the Drive to open «Bild anpassen» — drive.js collects the ids of the run and
+     * opens ONE dialog for all of them once the run is over («2 von 10»). Null otherwise.
+     *
+     * @return array{action: string, id: int, url: string}|null
+     */
+    private function adjustCommand(Document $doc): ?array
+    {
+        $id = (int) $doc->getId();
+        if (!\Z77\Module\Dms\Services\SaveService::adjustRequested($id) || !\Z77\Module\Dms\Services\ImageAdjustService::create()->offers($doc)) {
+            return null;
+        }
+
+        return ['action' => 'dms-adjust', 'id' => $id, 'url' => $this->groupBase() . '/drive/adjust'];
+    }
+
+    /**
+     * After a move of several documents, a folder move or a folder's profile change (stage 5,
+     * §15 Q3): the documents that wait for «Neu rechnen» are recomputed by the Drive ONE request
+     * per document in turn (`drive/recompute-image`), in a progress window «12 von 200»; ×
+     * stops, the rest keeps its mark. Null when nothing waits.
+     *
+     * @param list<int> $ids
+     * @return array{action: string, ids: list<int>, url: string, pane: string}|null
+     */
+    private function recomputeCommand(array $ids, ?int $folderId, ?int $docId = null): ?array
+    {
+        if ($ids === []) {
+            return null;
+        }
+
+        return [
+            'action' => 'dms-recompute',
+            'ids'    => array_values($ids),
+            'url'    => $this->groupBase() . '/drive/recompute-image',
+            'pane'   => $this->groupBase() . '/drive/pane?folder=' . ($folderId ?? '') . ($docId !== null ? '&doc=' . $docId : ''),
+        ];
     }
 
     /**
@@ -359,12 +403,18 @@ trait DriveControllerTrait
             : null;
 
         $chunks   = ChunkedUploadService::create();
+        $options  = $this->uploadFolderOptions();
+        // The folder the picker shows first — the one open, else the first offered (folderField's rule).
+        $shown    = in_array($target, array_column($options, 'id'), true) ? $target : ($options[0]['id'] ?? null);
+        $shownRow = $shown !== null ? $options[array_search($shown, array_column($options, 'id'), true)] : null;
         $response = $this->html([
             'uploadPolicy'   => $this->driveUploadPolicy($chunks->maxBytes()),
             'chunkTransport' => $this->driveChunkTransport($chunks),
             'folderId'       => $target,
-            'folderOptions'  => $this->folderOptions(),
+            'folderOptions'  => $options,
             'targetDelivery' => $targetDelivery,
+            // The image type of the folder shown first (stage 5); drive.js follows a change.
+            'targetType'     => $shownRow['attrs']['data-dms-image-type'] ?? null,
             'base'           => $this->groupBase(),
         ]);
         $this->layoutManager->addPartials('_upload', 'Documents/DriveController', self::DMS_NS);
@@ -383,6 +433,32 @@ trait DriveControllerTrait
         $response->addCommand('bind-upload', ['selector' => '[data-z77-popup-body]']);
 
         return $response;
+    }
+
+    /**
+     * The upload dialog's target folders: {@see folderOptions()}, and for a folder whose effective
+     * profile is an image type its upload hint (`data-upload-image`, UPLOAD-IMAGE-001 — the
+     * component checks size and transparency before sending) and the line «Kachel · 1100 × 1600 ·
+     * WebP» (`data-dms-image-type`) written on its option (stage 5). The server judges the folder
+     * and the switch again on every file (Rule 7).
+     *
+     * @return list<array{id:int, parent:?int, name:string, attrs?: array<string, string>}>
+     */
+    private function uploadFolderOptions(): array
+    {
+        $save    = \Z77\Module\Dms\Services\SaveService::create();
+        $options = $this->folderOptions();
+        foreach ($options as $i => $option) {
+            $type = $save->effectiveProfile($option['id']);
+            if ($type !== null && $type->isImageType()) {
+                $options[$i]['attrs'] = [
+                    'data-upload-image'   => $this->imageHintOf($type)->attribute(),
+                    'data-dms-image-type' => $this->imageTypeLine($type),
+                ];
+            }
+        }
+
+        return $options;
     }
 
     /**
@@ -429,8 +505,20 @@ trait DriveControllerTrait
             $file,
             $folderId,
             (bool) DI::getRequest()->getPostParameter('show_original'),
-            fn(Document $doc): FetchResponse => $this->paneRefresh($folderId, (int) $doc->getId()),
+            function (Document $doc) use ($folderId): FetchResponse {
+                $response = $this->paneRefresh($folderId, (int) $doc->getId());
+                if (($adjust = $this->adjustCommand($doc)) !== null) {
+                    $action = $adjust['action'];
+                    unset($adjust['action']);
+                    $response->addCommand($action, $adjust);
+                }
+
+                return $response;
+            },
             DI::getRequest()->getUploadedFile('poster'), // videos only (P4); else null
+            // «Bilder einzeln anpassen» (stage 5): only means something in an image-type folder;
+            // the server decides (a transparent picture into a JPG type is then stored, not refused).
+            (bool) DI::getRequest()->getPostParameter('adjust_each'),
         );
     }
 
@@ -450,6 +538,7 @@ trait DriveControllerTrait
         bool $showOriginal,
         \Closure $success,
         ?\Z77\Shared\ValueObjects\UploadedFile $poster = null,
+        bool $adjustEach = false,
     ): FetchResponse {
         $overwrite = (bool) DI::getRequest()->getPostParameter('overwrite');
         // createdBy/owner are backend ids (Principal::fromAuthUser) — a member's id is another
@@ -469,11 +558,19 @@ trait DriveControllerTrait
                 createdBy: $createdBy,
                 overwrite: $overwrite,
                 poster: $poster,
+                adjustEach: $adjustEach,
             );
+
+            $data = ['id' => (int) $doc->getId(), 'name' => $name];
+            // Saved, but the image type's sizes are missing (DMS-IMAGE-OUT-001): the row says why.
+            $warning = \Z77\Module\Dms\Services\SaveService::imageFailure((int) $doc->getId());
+            if ($warning !== null) {
+                $data['warning'] = $warning;
+            }
 
             return $success($doc)
                 ->setStatus('success')
-                ->setData(['id' => (int) $doc->getId(), 'name' => $name]);
+                ->setData($data);
         } catch (DuplicateUploadException) {
             return $this->fetch()->setStatus('duplicate')->setData(['name' => $name]);
         } catch (NameConflictException) {
@@ -527,6 +624,7 @@ trait DriveControllerTrait
             if ($op === 'grant' || $op === 'revoke') {
                 $this->applyAclOp($type, $id, $body); // pushes its own flash; fall through to re-render
             } else {
+                $oldProfile = $type === 'folder' ? $this->folderRepo()->find($id)?->getProfile() : null;
                 try {
                     $this->applyEditSave($type, $id, $body);
                 } catch (\InvalidArgumentException | \RuntimeException | NotFoundException $e) {
@@ -534,7 +632,15 @@ trait DriveControllerTrait
                 }
                 $this->messageService->pushFlash('success', ($type === 'folder' ? 'Ordner' : 'Dokument') . ' gespeichert');
                 $folderId = $type === 'folder' ? $id : $this->docService()->get($id)?->getFolderId();
-                return $this->paneRefresh($folderId, $type === 'document' ? $id : null);
+                $response = $this->paneRefresh($folderId, $type === 'document' ? $id : null);
+                // A folder's image profile changed: its pictures (and those below) wait for «Neu rechnen».
+                if ($type === 'folder' && $this->folderRepo()->find($id)?->getProfile() !== $oldProfile
+                    && ($loop = $this->recomputeCommand($this->docService()->waitingForImagesIn($id), $id)) !== null) {
+                    unset($loop['action']);
+                    $response->addCommand('dms-recompute', $loop);
+                }
+
+                return $response;
             }
         }
 
@@ -791,6 +897,41 @@ trait DriveControllerTrait
         return $this->fetch()->setStatus('success');
     }
 
+    /**
+     * Recompute the image variants of ONE document by the rules of its folder now (DMS-IMAGE-OUT-001,
+     * image-tool-bauplan §8, §15 Q3) — the request the Drive's progress loop sends per document after
+     * a move of several documents, a folder move or a folder's profile change («12 von 200», the loop
+     * is stage 5). `#[Fetch]` = the global CSRF gate (a loop over many documents carries no
+     * per-entity token, the bulk rule of DMS-SEC-001); the domain gates `manage`
+     * ({@see DocumentService::recomputeImage()}). No pane refresh: the loop refreshes once at its end.
+     *
+     * Answers `success {id, name, status, reason, marks}` (`status` = the rebuild outcome, `name` =
+     * the file name the window's row shows, `marks` = the marks left), `busy {id, message}` when another computation held the lock too long (the loop
+     * tries the document again), or an error.
+     */
+    #[Fetch, HttpMethod('POST')]
+    protected function recomputeImageAction(): FetchResponse
+    {
+        $body = DI::getRequest()->getJsonBody();
+        $id   = (int) ($body['id'] ?? 0);
+        $doc  = $id > 0 ? $this->readableDoc($id) : null;
+        if ($doc === null) {
+            return $this->fetchError('Dokument nicht gefunden');
+        }
+        try {
+            $result = $this->docService()->recomputeImage($id);
+        } catch (\Z77\Module\Dms\Images\ComputationBusy $e) {
+            return $this->fetch()->setStatus('busy')->setData(['id' => $id, 'message' => $e->getMessage()]);
+        } catch (NotFoundException) {
+            return $this->fetchError('Neu berechnen nicht möglich (keine Verwaltungsrechte).');
+        } catch (\RuntimeException $e) {
+            error_log("[dms] recompute of document {$id}: " . $e->getMessage());
+            return $this->fetchError('Neu berechnen fehlgeschlagen.');
+        }
+
+        return $this->fetch()->setStatus('success')->setData(['id' => $id, 'name' => $doc->getOriginalName()] + $result);
+    }
+
     // ── bulk actions (v1: documents only — delete / move) ────────────────────────
     // The list pane's selection bar collects checked row ids client-side and opens these
     // modals with `?ids=<id,id,…>` (the modal base URL is server-built, drive.js only
@@ -851,20 +992,33 @@ trait DriveControllerTrait
             }
 
             $moved = 0;
+            $done  = [];
+            $one   = count($docs) === 1; // one document: recomputed in this request, as a single move
             foreach (array_keys($docs) as $id) {
                 try {
-                    $this->docService()->move($id, $target);
+                    // Image variants are recomputed one request per document (recomputeImageAction,
+                    // §15 Q3), never all in this one request; until then they stay marked.
+                    $this->docService()->move($id, $target, recompute: $one);
                     $moved++;
+                    $done[] = $id;
                 } catch (NotFoundException | \InvalidArgumentException | \RuntimeException) {
                     // denied / vanished / invalid target for THIS doc → skipped, loop on
                 }
             }
+            $svc     = $this->docService();
+            $waiting = array_values(array_filter($done, fn (int $id): bool => ($d = $svc->get($id)) !== null && $svc->waitsForImages($d)));
             $skipped = count($docs) - $moved;
             $this->messageService->pushFlash(
                 $moved > 0 ? 'success' : 'error',
                 $this->bulkLabel($moved) . ' verschoben' . ($skipped > 0 ? ', ' . $skipped . ' übersprungen' : ''),
             );
-            return $this->paneRefresh($target, null); // follow the selection into its new folder
+            $response = $this->paneRefresh($target, null); // follow the selection into its new folder
+            if (!$one && ($loop = $this->recomputeCommand($waiting, $target)) !== null) {
+                unset($loop['action']);
+                $response->addCommand('dms-recompute', $loop);
+            }
+
+            return $response;
         }
 
         $docs = $this->bulkDocs((string) DI::getRequest()->getGetParameter('ids'));
@@ -1002,7 +1156,13 @@ trait DriveControllerTrait
                 return $this->fetchError($e->getMessage());
             }
             $this->messageService->pushFlash('success', 'Ordner verschoben');
-            return $this->paneRefresh($id, null);
+            $response = $this->paneRefresh($id, null);
+            if (($loop = $this->recomputeCommand($this->docService()->waitingForImagesIn($id), $id)) !== null) {
+                unset($loop['action']);
+                $response->addCommand('dms-recompute', $loop);
+            }
+
+            return $response;
         }
 
         $id     = (int) DI::getRequest()->getGetParameter('id');
@@ -1126,6 +1286,8 @@ trait DriveControllerTrait
             'publicUrl' => $type === 'document' && $delivery === 'public' ? $this->publicPath($id) : null,
             // A large document's Download / Öffnen go through the chunked download.
             'chunk'    => $type === 'document' ? $this->chunkedDownload($this->readableDoc($id)) : null,
+            // «Bild anpassen …» (stage 5): an image of an image-type folder, with `manage`.
+            'adjustUrl' => $type === 'document' ? $this->adjustUrlOf($this->readableDoc($id)) : null,
             // Current drive selection, so the inline active switch refreshes that view.
             'folder'   => $this->folderParam(),
             'doc'      => $this->docParam(),
@@ -1590,11 +1752,16 @@ trait DriveControllerTrait
         // READABLE selection (deny-by-default; a probe of an unreadable id gets nothing).
         $files   = [];
         $preview = null;
+        $waiting = [];
         if ($selectedFolderId !== null && ($readable[$selectedFolderId] ?? false)) {
             foreach ($svc->listByFolder($selectedFolderId) as $doc) {
                 $files[] = $this->fileVm($doc, $svc, $selectedDoc);
                 if ($selectedDoc !== null && (int) $doc->getId() === $selectedDoc) {
                     $preview = $this->previewVm($doc, $svc);
+                }
+                // «Bildtyp des Ordners geändert» / «Fassungen fehlen»: the bar «Neu rechnen» (stage 5).
+                if ($svc->waitsForImages($doc)) {
+                    $waiting[] = (int) $doc->getId();
                 }
             }
         }
@@ -1610,6 +1777,7 @@ trait DriveControllerTrait
             'selectedDoc'      => $selectedDoc,
             'files'            => $files,
             'preview'          => $preview,
+            'recompute'        => $this->recomputeCommand($waiting, $selectedFolderId, $selectedDoc),
             'base'             => $this->groupBase(),
             'tplNs'            => self::DMS_NS,
         ];
@@ -1702,6 +1870,9 @@ trait DriveControllerTrait
             // A public image whose format has no public copy: `/media` withholds its original
             // (ADR-016 addendum 2026-12-26). The row checks the format only and makes no copy.
             'publicHint'   => $svc->publicOriginalWithheld($doc, build: false) ? self::PUBLIC_WITHHELD_HINT : null,
+            // Image type marks (DMS-IMAGE-OUT-001): derived from the record and the folder's
+            // image type, never stored; empty outside image-type folders.
+            'imageMarks'   => array_values($svc->imageMarks($doc)),
             'isActive'     => $id === $selectedDoc,
             'sortToken'    => DI::getCsrfService()->generateEntityToken('document', $id), // drag & drop → sortAction
         ];
@@ -1724,6 +1895,12 @@ trait DriveControllerTrait
         $imageUrl = $variant !== null
             ? $this->groupBase() . '/document/preview?id=' . $id . '&variant=' . $variant
             : null;
+        // The image type the document's variants follow: only for a picture the type computes
+        // (a GIF, an SVG, «Original ausliefern» in such a folder have none).
+        $profile = $kind === DocumentKind::Image->value && !$doc->showOriginal() && \Z77\Module\Dms\Images\ImageTypeRenderer::isEligibleMime($doc->getMimeType())
+            ? \Z77\Module\Dms\Services\SaveService::create()->effectiveProfile($doc->getFolderId())
+            : null;
+        $type    = $profile !== null && $profile->isImageType() ? $profile : null;
 
         return [
             'id'           => $id,
@@ -1739,10 +1916,23 @@ trait DriveControllerTrait
             // The preview also names a file the stripper judged malformed (it makes the public
             // copy when missing, as the first public hit would).
             'publicHint'   => $svc->publicOriginalWithheld($doc) ? self::PUBLIC_WITHHELD_HINT : null,
+            'imageMarks'   => array_values($svc->imageMarks($doc)),
+            // The image type and what was computed (board 2026-12-28: «Bildtyp» · «Fassungen»).
+            'imageType'    => $type !== null ? $this->imageTypeLine($type) : null,
+            'imageOutput'  => $type !== null ? $this->imageOutputLine($doc, $type) : null,
+            'adjustUrl'    => $this->adjustUrlOf($doc),
             'previewUrl'   => $this->groupBase() . '/document/preview?id=' . $id,
             'downloadUrl'  => $this->groupBase() . '/document/download?id=' . $id,
             'chunk'        => $this->chunkedDownload($doc),
         ];
+    }
+
+    /** The «Bild anpassen …» dialog of a document, or null where it is not offered. */
+    private function adjustUrlOf(?Document $doc): ?string
+    {
+        return $doc !== null && \Z77\Module\Dms\Services\ImageAdjustService::create()->offers($doc)
+            ? $this->groupBase() . '/drive/adjust?ids=' . (int) $doc->getId()
+            : null;
     }
 
     /**

@@ -75,6 +75,15 @@ final class GdImageProcessor implements ImageProcessor
         return new self($quality);
     }
 
+    /**
+     * The installation's quality of the `admin` previews — what `z77/imaging` is handed when it
+     * computes `s` and `m` because this processor's memory guard refused (plan §15 Q6).
+     */
+    public function quality(): int
+    {
+        return $this->defaultQuality;
+    }
+
     public function generate(string $bytes, string $sourceExt, array $specs, int $orientation = 1): array
     {
         $ext = strtolower(ltrim($sourceExt, '.'));

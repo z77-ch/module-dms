@@ -157,6 +157,9 @@ final class FolderService
         $this->em->persist($folder);
         $this->em->flush();
         ActivityLog::folder(ActivityEvent::FOLDER_MOVED, $id, $targetId, $from);
+        // Under an image type now: two pictures of one folder must not share a slug (owner
+        // 2026-12-28, §15 Q8 addendum) — the later one gets the next free one, as at upload.
+        $this->documents->resolveSlugCollisionsIn($id);
 
         return $folder;
     }

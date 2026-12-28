@@ -12,6 +12,7 @@ use Z77\Module\Dms\Blob\LocalBlobStorage;
 use Z77\Persistence\Resolver\UnifiedEntityManager;
 use Z77\Module\Dms\Images\DocumentKind;
 use Z77\Module\Dms\Images\GdImageProcessor;
+use Z77\Module\Dms\Images\ImageMarks;
 use Z77\Module\Dms\Images\Metadata\ExifOrientation;
 use Z77\Module\Dms\Images\Metadata\ImageMetadataStripper;
 use Z77\Module\Dms\Images\Metadata\StripOutcome;
@@ -80,6 +81,14 @@ final class DocumentService
 
     /** Built on first use: GD with the installation's quality, for an original that must be turned. */
     private ?GdImageProcessor $gd = null;
+
+    /**
+     * The effective image profile per folder id, resolved once per instance for the marks
+     * ({@see imageMarks()}).
+     *
+     * @var array<int, \Z77\Module\Dms\Images\ImageProfile|null>
+     */
+    private array $effectiveProfiles = [];
 
     public function __construct(
         private DocumentRepository $documents,
@@ -451,6 +460,14 @@ final class DocumentService
         // A type allowed by extension only (F4) is never rendered by a browser.
         $attachment = $download || DocumentKind::tryFrom($doc->getKind())?->alwaysDownload();
         $etag       = $doc->getChecksum() . '-' . $variantName;
+        // A variant's bytes change without the original's checksum (a rebuild, a format or
+        // quality change): its own content stamp is part of its ETag, so a cache revalidating
+        // the address without the `?v=` token gets the new bytes, never a 304 for the old ones
+        // (image-tool-bauplan §9). A row from before the stamp keeps the short form.
+        $sum = $variantName !== BlobStorage::ORIGINAL ? ($doc->getVariants()[$variantName]['sum'] ?? null) : null;
+        if (is_string($sum) && preg_match('/^[0-9a-f]{8}$/', $sum) === 1) {
+            $etag .= '-' . $sum;
+        }
 
         if ($report && $variantName === BlobStorage::ORIGINAL) {
             ActivityLog::delivered(
@@ -1483,10 +1500,15 @@ final class DocumentService
      * must not push it into a folder they cannot write to — RF-4a hardening). Out of a sealed
      * area only ADMIN / SUPER_USER ({@see assertMayLeaveSeal}).
      *
+     * An image moved into a folder of another image type (or out of one) is recomputed in the
+     * same request (§15 Q3). `$recompute` false leaves that to the caller — a move of several
+     * documents recomputes one request per document ({@see recomputeImage()}); until then the
+     * document carries the mark «Bildtyp des Ordners geändert».
+     *
      * @throws NotFoundException on an unknown document or target folder
      * @throws \RuntimeException when a non-admin would take it out of a sealed area
      */
-    public function move(int $id, ?int $folderId): void
+    public function move(int $id, ?int $folderId, bool $recompute = true): void
     {
         $this->authz->require('document', $id, 'manage');
         $doc = $this->get($id);
@@ -1512,6 +1534,12 @@ final class DocumentService
 
         $this->invalidateMaterialized($doc); // at the OLD path — before the folder changes
         $from = $doc->getFolderId();
+        if ($from !== $folderId) {
+            // The slug rule of an upload into the target (owner 2026-12-28, §15 Q8 addendum):
+            // `foto` → `foto-2` when the name is taken there — regardless of the extension in
+            // an image-type folder. The address changes with the move anyway.
+            $doc->setSlug($this->freeSlugIn($doc, $folderId));
+        }
         $doc->setFolderId($folderId);
         $doc->setSortKey($this->documents->nextSortKey($folderId)); // manual order: append at the end of the target
         $doc->setUpdatedAt(gmdate('c'));
@@ -1520,6 +1548,216 @@ final class DocumentService
         if ($from !== $folderId) { // into its own folder it only goes to the end of the list
             ActivityLog::document(ActivityEvent::DOCUMENT_MOVED, $id, $folderId, $from);
         }
+        if ($recompute && $this->needsImageRecompute($doc)) {
+            // One document moved into (or out of) an image type: recomputed AT ONCE, in this
+            // request (§15 Q3). Whatever fails stays marked «Bildtyp des Ordners geändert» and is
+            // recomputed by «Neu berechnen» or the rebuild; the move itself stands.
+            try {
+                $this->recomputeDocument($doc);
+            } catch (\Throwable $e) {
+                error_log("[dms] document {$id} moved, its image variants not recomputed: " . $e->getMessage());
+            }
+        }
+    }
+
+    /**
+     * After a folder moved (or another change that gives a subtree a new effective profile): in
+     * every folder of the subtree whose effective profile is an image type, a document whose slug
+     * an earlier document of that folder already has (any extension) gets the next free one, the
+     * rule of an upload there (owner 2026-12-28, §15 Q8 addendum). The earlier document — by the
+     * folder's order — keeps its address. Its static copies go before the slug changes.
+     *
+     * @return list<int> the renamed documents
+     */
+    public function resolveSlugCollisionsIn(int $folderId): array
+    {
+        $index   = $this->folderIndex();
+        $renamed = [];
+        foreach ($index as $id => $folder) {
+            if (!$this->isInside((int) $id, $folderId, $index)) {
+                continue;
+            }
+            $profile = $this->saveService->effectiveProfile((int) $id);
+            if (!($profile?->isImageType() ?? false)) {
+                continue;
+            }
+            $docs  = $this->listByFolder((int) $id);
+            $taken = array_fill_keys(array_map(static fn (Document $d): string => $d->getSlug(), $docs), true);
+            $kept  = [];
+            foreach ($docs as $doc) {
+                if (!isset($kept[$doc->getSlug()])) {
+                    $kept[$doc->getSlug()] = true;
+                    continue;
+                }
+                $slug = $this->nextSlug($doc->getSlug(), $taken);
+                $this->invalidateMaterialized($doc);
+                $doc->setSlug($slug);
+                $doc->setUpdatedAt(gmdate('c'));
+                $this->em->persist($doc);
+                $taken[$slug] = $kept[$slug] = true;
+                $renamed[]    = (int) $doc->getId();
+            }
+        }
+        if ($renamed !== []) {
+            $this->em->flush();
+        }
+
+        return $renamed;
+    }
+
+    /**
+     * The slug a document gets when it moves into a folder: its own when that is free there, else
+     * the next free `<slug>-<n>` — among every live document of the folder in an image-type
+     * folder (each variant carries the type's format, so `foto.jpg` and `foto.png` would share
+     * one address), among those of its extension elsewhere (as {@see SaveService} at upload).
+     */
+    private function freeSlugIn(Document $doc, int $folderId): string
+    {
+        $anyExt = $this->saveService->effectiveProfile($folderId)?->isImageType() ?? false;
+        $taken  = [];
+        foreach ($this->listByFolder($folderId) as $sibling) {
+            if ($sibling->getId() !== $doc->getId() && ($anyExt || $sibling->getExt() === $doc->getExt())) {
+                $taken[$sibling->getSlug()] = true;
+            }
+        }
+
+        return isset($taken[$doc->getSlug()]) ? $this->nextSlug($doc->getSlug(), $taken) : $doc->getSlug();
+    }
+
+    /** @param array<string, true> $taken */
+    private function nextSlug(string $slug, array $taken): string
+    {
+        $n = 2;
+        while (isset($taken[$slug . '-' . $n])) {
+            $n++;
+        }
+
+        return $slug . '-' . $n;
+    }
+
+    /** Whether folder $id is $ancestor or lies below it (bounded walk, fails closed). @param array<int, Folder> $index */
+    private function isInside(int $id, int $ancestor, array $index): bool
+    {
+        for ($cur = $id, $guard = Folder::MAX_CHAIN; $cur !== null && $guard-- > 0; $cur = $index[$cur]->getParentId()) {
+            if ($cur === $ancestor) {
+                return true;
+            }
+            if (!isset($index[$cur])) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Recompute the image variants of ONE document by the rules of its folder as they stand now —
+     * the Drive's progress loop after a move of several documents, a folder move or a folder's
+     * profile change sends one such request per document (§8, §15 Q3; the loop itself is stage 5).
+     * Gated `manage` (like {@see setImageText()}). Under the installation's computation lock; the
+     * document is read again from the store after the wait. Static copies go before the variants
+     * map changes. A legacy folder's document follows the byte comparison of the rebuild.
+     *
+     * @return array{status: string, reason: string, marks: array<string, string>}
+     * @throws NotFoundException unknown document or no `manage`
+     * @throws \Z77\Module\Dms\Images\ComputationBusy another computation held the lock too long
+     * @throws \RuntimeException the computation failed (the document keeps what it had)
+     */
+    public function recomputeImage(int $id): array
+    {
+        $this->authz->require('document', $id, 'manage');
+        if ($this->get($id) === null) {
+            throw new NotFoundException('Document not found.');
+        }
+
+        return $this->saveService->underImageLock(function () use ($id): array {
+            $doc = $this->documents->find($id); // read again: the one holding the lock may have changed it
+            if (!$doc instanceof Document || $doc->isDeleted()) {
+                throw new NotFoundException('Document not found.');
+            }
+            $row = $this->recomputeDocument($doc);
+
+            return ['status' => $row['status'], 'reason' => $row['reason'], 'marks' => $this->imageMarks($doc)];
+        });
+    }
+
+    /**
+     * The marks of an image-type document for the Drive ({@see ImageMarks}), derived against the
+     * effective profile of its folder now. The profile is resolved once per folder and instance —
+     * a list of many rows asks per row.
+     *
+     * @return array<string, string> mark => German label
+     */
+    public function imageMarks(Document $doc): array
+    {
+        if ($doc->getKind() !== DocumentKind::Image->value) {
+            return [];
+        }
+        $folderId = (int) $doc->getFolderId();
+        if (!array_key_exists($folderId, $this->effectiveProfiles)) {
+            $this->effectiveProfiles[$folderId] = $this->saveService->effectiveProfile($doc->getFolderId());
+        }
+
+        return ImageMarks::of($doc, $this->effectiveProfiles[$folderId]);
+    }
+
+    /**
+     * Whether «Neu rechnen» applies to a document (stage 5): its variants no longer follow its
+     * folder ({@see needsImageRecompute()}, «Bildtyp des Ordners geändert») or sizes of its type
+     * are missing («Fassungen fehlen»), and the person may `manage` it. The Drive's progress loop
+     * and its waiting bar are built from this.
+     */
+    public function waitsForImages(Document $doc): bool
+    {
+        if ($doc->getKind() !== DocumentKind::Image->value || $doc->isDeleted()) {
+            return false;
+        }
+        $waits = $this->needsImageRecompute($doc) || isset($this->imageMarks($doc)[ImageMarks::MISSING]);
+
+        return $waits && $this->authz->allows('document', (int) $doc->getId(), 'manage');
+    }
+
+    /**
+     * The documents of a folder AND its subfolders that wait for «Neu rechnen» ({@see waitsForImages()})
+     * — after a folder move or a change of a folder's profile, which recompute nothing themselves.
+     *
+     * @return list<int> in the order of the folders' documents
+     */
+    public function waitingForImagesIn(int $folderId): array
+    {
+        $index = $this->folderIndex();
+        $ids = [];
+        foreach ($this->listAll() as $doc) {
+            if ($doc->getFolderId() !== null && $this->isInside($doc->getFolderId(), $folderId, $index) && $this->waitsForImages($doc)) {
+                $ids[] = (int) $doc->getId();
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Whether a document's variants no longer follow its folder: an image whose recorded profile
+     * is not the folder's effective one, where either side is an image type (a move between two
+     * legacy profiles keeps its variants, as before).
+     */
+    private function needsImageRecompute(Document $doc): bool
+    {
+        if ($doc->getKind() !== DocumentKind::Image->value) {
+            return false;
+        }
+        $effective = $this->saveService->effectiveProfile($doc->getFolderId());
+
+        return $doc->getProfile() !== $effective?->name && (($effective?->isImageType() ?? false) || $doc->getImage() !== []);
+    }
+
+    /** @return array{status: string, reason: string} */
+    private function recomputeDocument(Document $doc): array
+    {
+        unset($this->effectiveProfiles[(int) $doc->getFolderId()]);
+        $row = $this->saveService->rebuildVariants($doc, true, fn (Document $d) => $this->invalidateMaterialized($d));
+
+        return ['status' => $row['status'], 'reason' => $row['reason']];
     }
 
     /**

@@ -42,7 +42,45 @@
     <li><strong>Gleiche Datei nochmals</strong> (gleicher Name, gleicher Inhalt): wird übersprungen, nichts doppelt.</li>
     <li><strong>Gleicher Name, anderer Inhalt</strong>: das Fenster fragt, ob überschrieben werden soll. Überschreiben ersetzt den Inhalt, Adresse, Rechte und Modus bleiben. Eine versiegelte oder noch aufzubewahrende Datei lässt sich nicht überschreiben.</li>
 </ul>
-<p>Von einem Bild erstellt die Ablage beim Hochladen die verkleinerten Fassungen des <strong>Bildprofils</strong> des Ordners. Ändert sich das Profil später, gilt es nur für neue Uploads.</p>
+<p>Von einem Bild erstellt die Ablage beim Hochladen die verkleinerten Fassungen des <strong>Bildprofils</strong> des Ordners. Ändert sich ein gewöhnliches Profil später, gilt es nur für neue Uploads; bei einem <strong>Bildtyp</strong> siehe unten.</p>
+
+<h3>Bildtypen und «Bild anpassen»</h3>
+<p>Ein Ordner kann einen <strong>Bildtyp</strong> haben (z.B. «Kachel · 1100 × 1600 · WebP»): dann bekommt jedes Bild darin genau die Fassungen dieses Typs, in seiner Form, seinem Format und seiner Qualität. Im Fenster «Dateien hochladen» steht der Bildtyp unter dem Zielordner; «Originalbild unverändert ausliefern» gibt es dort nicht. Ist ein Bild zu klein für den Typ oder hat es Transparenz und der Typ ist JPG, sagt das Fenster es vor dem Hochladen.</p>
+<section data-help-field="adjust_each">
+<h4>Bilder einzeln anpassen</h4>
+<p>Eingeschaltet öffnet sich nach dem Hochladen «Bild anpassen» für jedes Bild des Laufs, eines nach dem anderen («1 von 3», <strong>Nächstes Bild</strong>). Ausgeschaltet schneidet die Ablage selbst zu: sie nimmt die Mitte in der Form des Typs. Das lässt sich jederzeit nachholen: in der Vorschau oder im <strong>⋮</strong> der Datei <strong>Bild anpassen …</strong>. Ein Bild mit Transparenz in einem JPG-Typ wartet auf «Bild anpassen» (dort ist WebP vorgewählt); bis dahin steht <strong>Fassungen fehlen</strong> an der Zeile.</p>
+</section>
+<p>«Bild anpassen» hat zwei Schritte. <strong>Ausschnitt wählen</strong>: Was im Rahmen liegt, sieht man auf der Website. Den Rahmen verschieben oder an den Ecken ziehen, dann <strong>Zuschneiden</strong>. Hat das Bild schon die Form des Typs, beginnt das Fenster gleich mit der Vorschau. <strong>Vorschau</strong>: links das Original, rechts unsere Fassung, mit ihrem Gewicht; die Trennlinie lässt sich ziehen. <strong>Übernehmen</strong> rechnet die Fassungen mit diesem Ausschnitt und diesen Einstellungen, <strong>Ausschnitt ändern</strong> geht zurück zum ersten Schritt. Schliessen ohne Übernehmen ändert nichts.</p>
+<section data-help-field="adjust_zoom">
+<h4>Motiv heranholen</h4>
+<p>Macht den Rahmen kleiner (näher heran) oder grösser (weiter weg); die Form bleibt die des Typs. <strong>Möglichst viel zeigen</strong> nimmt den grössten Rahmen, der ins Bild passt, <strong>In die Mitte</strong> setzt ihn in die Mitte. Mit der Tastatur: Pfeiltasten verschieben, Plus holt näher heran, Minus weiter weg.</p>
+</section>
+<section data-help-field="adjust_reserve">
+<h4>Schärfe-Reserve</h4>
+<p>Wie viel näher du noch heran kannst, bevor das Bild für die grösste Fassung des Typs zu wenige Bildpunkte hat und unscharf würde. Ist keine Reserve mehr da, lässt sich der Rahmen nicht kleiner ziehen.</p>
+</section>
+<section data-help-field="adjust_crop">
+<h4>Links, Oben, Breite, Höhe</h4>
+<p>Der Ausschnitt in Bildpunkten des Originals. Die Zahlen folgen dem Rahmen; ohne JavaScript stehen nur sie da. Der Server prüft sie: der Ausschnitt muss im Bild liegen und die Form des Typs haben.</p>
+</section>
+<section data-help-field="adjust_scale">
+<h4>Ganzes Bild, 100 %, 200 %</h4>
+<p><strong>Ganzes Bild</strong> zeigt die Fassung ganz im Fenster. 100 % heisst: ein Bildpunkt des Bildes auf einem Punkt deines Bildschirms. 200 % vergrössert das Doppelte, um Kanten und Rauschen zu beurteilen. Das Bild lässt sich verschieben.</p>
+</section>
+<section data-help-field="adjust_format">
+<h4>Format</h4>
+<p><strong>Vorgabe</strong> ist das Format des Bildtyps. WebP ist bei gleicher Qualität leichter als JPG. PNG verliert nichts, ist bei Fotos aber schwer. JPG kennt keine Transparenz und steht darum für ein Bild mit durchsichtigen Stellen nicht zur Wahl.</p>
+</section>
+<section data-help-field="adjust_sharpen">
+<h4>Nachschärfen</h4>
+<p>Beim Verkleinern wird ein Bild weicher; Nachschärfen gleicht das aus. <strong>Vorgabe</strong> ist die Stufe des Bildtyps. Zu stark geschärft zeigt helle Säume an Kanten: in der Vorschau bei 100 % prüfen.</p>
+</section>
+<section data-help-field="adjust_quality">
+<h4>Qualität (JPG-Stufe, WebP-Stufe)</h4>
+<p>Eine höhere Stufe sieht besser aus und wiegt mehr. <strong>Vorgabe</strong> ist die Stufe des Bildtyps für dieses Format. PNG hat keine Stufe.</p>
+</section>
+<p><strong>Neu rechnen:</strong> Wird ein Bild in einen Ordner mit anderem Bildtyp verschoben, ein Ordner verschoben oder der Bildtyp eines Ordners geändert, rechnet die Ablage die Fassungen der betroffenen Bilder neu, eines nach dem anderen in einem Fenster («12 von 200»). Das <strong>×</strong> hält an; die übrigen Bilder behalten die Markierung <strong>Bildtyp des Ordners geändert</strong>, und über der Liste steht «… Bilder warten auf neue Fassungen» mit <strong>Neu rechnen</strong>.</p>
+<p>Gibt es im Zielordner mit Bildtyp schon ein Bild mit derselben Adresse (z.B. <code>foto.jpg</code> und <code>foto.png</code>), bekommt das verschobene eine neue: <code>foto-2</code>, wie beim Hochladen. Seine Adresse ändert sich durch das Verschieben ohnehin.</p>
 
 <h3>Mehrere Dateien auf einmal</h3>
 <p>Das Kästchen an einer Zeile wählt die Datei aus; darauf erscheint eine Leiste mit Anzahl, <strong>Alle</strong>, <strong>Keine</strong>, <strong>Verschieben</strong> und <strong>Löschen</strong> (höchstens 500 Dateien, nur Dateien, keine Ordner). Dateien, für die dir das Recht fehlt, werden übersprungen und in der Meldung genannt.</p>

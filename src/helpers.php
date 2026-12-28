@@ -1,5 +1,6 @@
 <?php
 
+use Z77\Module\Dms\Images\MediaSrcset;
 use Z77\Module\Dms\Services\DocumentService;
 
 if (!function_exists('mediaUrl')) {
@@ -50,5 +51,39 @@ if (!function_exists('mediaImage')) {
         $svc ??= DocumentService::create();
 
         return $svc->imageForPath($path, $variant);
+    }
+}
+
+if (!function_exists('mediaSrcset')) {
+    /**
+     * Responsive image bundle for a DMS image addressed by its structural slug path — the
+     * template twin of the `media-image` content block: the SAME srcset candidates
+     * ({@see \Z77\Module\Dms\Images\MediaSrcset::candidates()}). For an image-type document
+     * (its folder's profile names a `format`) the type's sizes, cropped to the slot's aspect;
+     * for a legacy document the variants of the original's proportions — so a template can use
+     * it before its folder becomes an image type. The template writes `sizes` itself (it knows
+     * its layout).
+     *
+     *   <?php if ($img = mediaSrcset('front/kacheln/see.jpg')): ?>
+     *   <img src="<?= e($img['src']) ?>"
+     *        <?php if ($img['srcset'] !== ''): ?>srcset="<?= e($img['srcset']) ?>" sizes="(max-width: 600px) 100vw, 33vw"<?php endif; ?>
+     *        <?php if ($img['width']): ?>width="<?= e((string) $img['width']) ?>" height="<?= e((string) $img['height']) ?>"<?php endif; ?>
+     *        alt="<?= e($img['alt']) ?>" loading="lazy" decoding="async">
+     *   <?php endif; ?>
+     *
+     * Returns null when the path names no image that `/media` hands to anybody (not uploaded,
+     * wrong slug, ambiguous, deleted, not public, inactive), and for an image-type document
+     * without its sizes («Fassungen fehlen» — never its original instead). `src` is the largest
+     * candidate, `width`/`height` are its own; `srcset` is '' only for an image without measured
+     * sizes (an SVG). Still `e()`-escape every value. The service is built once per request.
+     *
+     * @return array{src: string, srcset: string, width: ?int, height: ?int, alt: string, caption: string}|null
+     */
+    function mediaSrcset(string $path): ?array
+    {
+        static $srcsets = null;
+        $srcsets ??= new MediaSrcset(DocumentService::create());
+
+        return $srcsets->forPath($path);
     }
 }

@@ -11,8 +11,9 @@ namespace Z77\Module\Dms\Images;
  *
  * `width` is mandatory (the responsive `srcset` width). `height` is optional: with only
  * a width the image is scaled proportionally; with both, {@see $fit} decides between
- * letterbox-fit (`contain`) and crop-to-fill (`cover`). `format` is null in v1 (= keep
- * the source format); a later opt-in sets `webp`/`avif` per variant.
+ * letterbox-fit (`contain`) and crop-to-fill (`cover`). `format` on a size is read and
+ * ignored (the source format is kept); an output format is set per PROFILE — an image type,
+ * {@see ImageProfile::isImageType()} — whose sizes must not carry `format` or `q`.
  *
  * `quality` (config key `q`, 1–100) is this variant's deviation from the installation's
  * `dmsConfig['imageVariantQuality']`; null = that default. It applies to the lossy

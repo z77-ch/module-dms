@@ -40,8 +40,15 @@ $chunkAttr = $chunk !== null
           <span class="dms-preview__meta-key">Dimension</span><span class="dms-preview__meta-value"><?= e($preview['dimensions']) ?></span>
           <?php endif; ?>
           <span class="dms-preview__meta-key">Modus</span><span class="dms-preview__meta-value"><?= e($preview['deliveryMode']) ?></span>
-          <?php if (($preview['publicHint'] ?? null) !== null): /* ADR-016 addendum 2026-12-26 */ ?>
-          <span class="dms-preview__meta-key">Web</span><span class="dms-preview__meta-value"><?= e($preview['publicHint']) ?></span>
+          <?php if (($preview['imageType'] ?? null) !== null): /* the folder's image type (DMS-IMAGE-OUT-001, board 2026-12-28) */ ?>
+          <span class="dms-preview__meta-key">Bildtyp</span><span class="dms-preview__meta-value"><?= e($preview['imageType']) ?></span>
+          <?php endif; ?>
+          <?php if (($preview['imageOutput'] ?? null) !== null): ?>
+          <span class="dms-preview__meta-key">Fassungen</span><span class="dms-preview__meta-value"><?= e($preview['imageOutput']) ?></span>
+          <?php endif; ?>
+          <?php $web = array_merge(($preview['publicHint'] ?? null) !== null ? [$preview['publicHint']] : [], $preview['imageMarks'] ?? []); ?>
+          <?php if ($web !== []): /* ADR-016 addendum 2026-12-26; the image type marks, derived */ ?>
+          <span class="dms-preview__meta-key">Web</span><span class="dms-preview__meta-value"><?= e(implode(' · ', $web)) ?></span>
           <?php endif; ?>
           <span class="dms-preview__meta-key">Aktiv</span><span class="dms-preview__meta-value"><?= $preview['active'] ? 'ja' : 'nein' ?></span>
         </div>
@@ -53,6 +60,9 @@ $chunkAttr = $chunk !== null
           <?php endif; ?>
           <a class="dms-btn dms-btn--ghost" href="<?= e($preview['downloadUrl']) ?>" data-no-pending<?= $chunkAttr ?>><svg class="dms-icon"><use href="#i-download"/></svg> Download</a>
           <button type="button" class="dms-btn dms-btn--ghost" data-modal="<?= $base ?>/drive/edit?id=<?= (int)$preview['id'] ?>"><svg class="dms-icon"><use href="#i-edit"/></svg> Bearbeiten</button>
+          <?php if (($preview['adjustUrl'] ?? null) !== null): /* image type, `manage` (stage 5) */ ?>
+          <button type="button" class="dms-btn dms-btn--ghost" data-modal="<?= e($preview['adjustUrl']) ?>"><svg class="dms-icon"><use href="#i-image"/></svg> Bild anpassen …</button>
+          <?php endif; ?>
           <button type="button" class="dms-btn dms-btn--ghost" data-modal="<?= $base ?>/drive/move?id=<?= (int)$preview['id'] ?>"><svg class="dms-icon"><use href="#i-move"/></svg> Verschieben</button>
           <button type="button" class="dms-btn dms-btn--ghost" data-modal="<?= $base ?>/drive/confirm-delete?id=<?= (int)$preview['id'] ?>"><svg class="dms-icon"><use href="#i-trash"/></svg> Löschen</button>
         </div>

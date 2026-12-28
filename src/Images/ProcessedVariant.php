@@ -16,6 +16,11 @@ final class ProcessedVariant
         public readonly int $width,
         public readonly int $height,
         public readonly string $ext,
+        // Image types only (DMS-IMAGE-OUT-001): the quality and the sharpening step the variant
+        // was MADE with — recorded on its row, shown in the Drive and compared by the rebuild.
+        // Null for a legacy or `admin` variant, whose row stays exactly as before.
+        public readonly ?int $quality = null,
+        public readonly ?string $sharpen = null,
     ) {}
 
     /**
@@ -29,16 +34,27 @@ final class ProcessedVariant
      * same when only the variants are recomputed (another quality, progressive), so it cannot
      * tell a browser that these bytes changed (DMS-VARIANT-QUALITY-001).
      *
-     * @return array{w: int, h: int, bytes: int, ext: string, sum: string}
+     * A variant of an image type adds `q` (lossy formats only) and `sharpen` (the step applied:
+     * `none` when the output was not downscaled), image-tool-bauplan §7.
+     *
+     * @return array{w: int, h: int, bytes: int, ext: string, sum: string, q?: int, sharpen?: string}
      */
     public function toMeta(): array
     {
-        return [
+        $meta = [
             'w'     => $this->width,
             'h'     => $this->height,
             'bytes' => strlen($this->bytes),
             'ext'   => $this->ext,
             'sum'   => substr(hash('sha256', $this->bytes), 0, 8),
         ];
+        if ($this->quality !== null) {
+            $meta['q'] = $this->quality;
+        }
+        if ($this->sharpen !== null) {
+            $meta['sharpen'] = $this->sharpen;
+        }
+
+        return $meta;
     }
 }
