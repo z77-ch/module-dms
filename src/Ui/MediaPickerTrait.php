@@ -15,6 +15,7 @@ use Z77\Core\DI,
     Z77\Shared\Listing\ListDefinition,
     Z77\Shared\Listing\ListState,
     Z77\Shared\Listing\Parsers,
+    Z77\Shared\Upload\ImageHint,
     Z77\Shared\Upload\UploadPolicy,
     Z77\Module\Dms\Entities\Document,
     Z77\Module\Dms\Entities\Folder,
@@ -42,6 +43,15 @@ use Z77\Core\DI,
  *          ({@see UploadService::save()}: session `write`, sniffed allowlist, `createdBy`), never
  *          `saveGenerated`. With `public=1` only into a folder that delivers publicly — a pick
  *          never switches a folder public (decision 4).
+ *
+ * The upload is equipped like the Drive's (owner 2026-12-28, DMS-IMAGE-OUT-001): when the shown
+ * folder resolves to an image type, the line «Bildtyp: …», the component's `ImageHint` (it warns of
+ * a smaller picture and refuses a transparent one into a JPG type before sending) and the switch
+ * «Bilder einzeln anpassen» (`partials/uploadImageType`, shared with the Drive) — the switch goes to
+ * `SaveRequest::adjustEach` through the same `storeUpload()`, and its `dms-adjust` commands open
+ * «Bild anpassen» ({@see ImageAdjustTrait}) over this window for the run's pictures; each
+ * «Übernehmen» reloads this grid, and the last one closes only the dialog, so the person chooses
+ * the picture here. «Originalbild unverändert ausliefern» is not offered in the picker at all.
  *
  * Every read is gated in the domain as everywhere in the Drive (RF-4a): a folder or document the
  * session may not `read` is not listed, and a crafted id gets «nicht gefunden». The `root` is
@@ -78,10 +88,15 @@ trait MediaPickerTrait
             return $this->pickChoose($fetch, $state, $rootId, $origin, $pickUrl, $keep);
         }
 
-        $response = $this->html($this->pickVm($state, $rootId, $fetch, $pickUrl, $keep)
-            + ['origin' => $origin, 'activeSection' => 'backend-main']);
+        $vm       = $this->pickVm($state, $rootId, $fetch, $pickUrl, $keep);
+        $response = $this->html($vm + ['origin' => $origin, 'activeSection' => 'backend-main']);
         $this->layoutManager->removeSection('main');
         $this->layoutManager->addPartials('_pick', 'Documents/DriveController', MediaField::NS);
+        // «Bilder einzeln anpassen»: the upload's `dms-adjust` commands are collected by the
+        // «Bild anpassen» script — loaded with the window, so it stands when the run ends.
+        if ($vm['imageType'] !== null) {
+            $response->addCommand('load-script', ['src' => $this->layoutManager->resolveJsPath('documents/image-adjust', MediaField::NS)]);
+        }
         // The window's content arrived after the page's own bind ran: bind its upload (UPLOAD-001).
         $response->addCommand('bind-upload', ['selector' => '#' . $this->pickDomId($state['target'])]);
 
@@ -94,7 +109,9 @@ trait MediaPickerTrait
      * {@see DriveControllerTrait::storeUpload()}, i.e. {@see UploadService::save()} with the
      * session's backend user as `createdBy` (null for another realm) — and on success the grid of
      * the folder without a search, on the page that holds the new document, the document marked
-     * (the component runs it once, after the last file).
+     * (the component runs it once, after the last file). With «Bilder einzeln anpassen» on, in an
+     * image-type folder, also the `dms-adjust` command whose dialog refreshes this grid
+     * ({@see DriveControllerTrait::withAdjustCommand()}).
      */
     #[Fetch, HttpMethod('POST')]
     protected function pickUploadAction(): FetchResponse
@@ -139,10 +156,17 @@ trait MediaPickerTrait
                 );
                 $scope = '#' . $this->pickDomId($state['target']);
 
-                return $this->fetch()
-                    ->addCommand('replace-html', ['target' => $scope . ' [data-dms-pick-grid]', 'html' => $grid])
-                    ->addCommand('scroll-to', ['target' => $scope . ' [data-dms-pick-fresh]']);
+                return $this->withAdjustCommand(
+                    $this->fetch()
+                        ->addCommand('replace-html', ['target' => $scope . ' [data-dms-pick-grid]', 'html' => $grid])
+                        ->addCommand('scroll-to', ['target' => $scope . ' [data-dms-pick-fresh]']),
+                    $doc,
+                    $this->pickRegion($state['target']),
+                );
             },
+            null,
+            // «Bilder einzeln anpassen»: as in the Drive — the save path decides whether it applies.
+            (bool) $request->getPostParameter('adjust_each'),
         );
     }
 
@@ -246,7 +270,10 @@ trait MediaPickerTrait
 
         $folder       = $selected !== null ? $index[$selected] : null;
         $uploadNote   = $folder !== null ? $this->pickUploadRefusal($folder, $state['public']) : null;
-        $uploadPolicy = $folder !== null && $uploadNote === null ? $this->pickUploadPolicy($state['accept']) : null;
+        $upload       = $folder !== null && $uploadNote === null;
+        // The shown folder's image type: the upload's line, hint and switch (as in the Drive).
+        $imageType    = $upload ? $this->folderImageType((int) $folder->getId()) : null;
+        $uploadPolicy = $upload ? $this->pickUploadPolicy($state['accept'], $imageType !== null ? $this->imageHintOf($imageType) : null) : null;
 
         return [
             'target'       => $state['target'],
@@ -267,6 +294,7 @@ trait MediaPickerTrait
                 : null,
             'uploadPolicy' => $uploadPolicy,
             'uploadNote'   => $uploadNote,
+            'imageType'    => $imageType !== null ? $this->imageTypeLine($imageType) : null,
             'public'       => $state['public'],
             'accept'       => $state['accept'],
             'treeNote'     => null,
@@ -307,6 +335,7 @@ trait MediaPickerTrait
             $docs = array_values(array_filter($docs, static fn(Document $d): bool => str_contains(mb_strtolower($d->getDisplayName()), $name)));
         }
         $paging = $list->paging(count($docs));
+        $keep   = $keep + ['folder' => (string) $folder->getId()];
 
         return [
             'items'   => $this->pickItems(array_slice($docs, $paging->offset(), $paging->pageSize), $state['public']),
@@ -316,7 +345,10 @@ trait MediaPickerTrait
             'domId'   => $this->pickDomId($state['target']),
             'formId'  => $this->pickFormId($state['target']),
             'pickUrl' => $this->pickUrl(),
-            'keep'    => $keep + ['folder' => (string) $folder->getId()],
+            'keep'    => $keep,
+            // The address of what the grid shows now: `refresh-region` reloads it by this one
+            // (after «Bild anpassen», {@see ImageAdjustTrait::adjustApplyAction()}).
+            'src'     => MediaField::url($this->pickUrl(), $keep + ['f_name' => $list->value('f_name'), 'page' => $paging->page > 1 ? $paging->page : null]),
             'accept'  => $state['accept'],
             'fresh'   => $fresh,
         ];
@@ -390,9 +422,11 @@ trait MediaPickerTrait
     /**
      * What the picker's upload lets in — the client's gate AND the server's check (UPLOAD-001):
      * `accept` sniffed on the server, the transport cap for every file, the memory cap for images
-     * (GD decodes them), «überschreiben?» asked as in the Drive.
+     * (GD decodes them), «überschreiben?» asked as in the Drive. `$image`: the shown folder's
+     * image type asks it of a picture (UPLOAD-IMAGE-001) — the client's courtesy; the save path
+     * re-reads the picture and decides.
      */
-    private function pickUploadPolicy(string $accept): UploadPolicy
+    private function pickUploadPolicy(string $accept, ?ImageHint $image = null): UploadPolicy
     {
         $imageMax = min(UploadService::serverMaxBytes(), UploadService::effectiveMaxUploadBytes());
 
@@ -408,6 +442,7 @@ trait MediaPickerTrait
             // The component's own hint would read «IMAGE/*»: what a user cannot guess, in words.
             hint:        $accept === 'image' ? 'Bilder · bis ' . UploadPolicy::formatBytes($imageMax) . ' · mehrere' : '',
             maxBytesPer: ['image/*' => UploadService::effectiveMaxUploadBytes()],
+            image:       $image,
         );
     }
 
@@ -501,6 +536,12 @@ trait MediaPickerTrait
     private function pickDomId(string $target): string
     {
         return 'dms-pick-' . ($target !== '' ? $target : 'browse');
+    }
+
+    /** Name of the grid's fetch region (`_pickGrid`) — what «Bild anpassen» refreshes. */
+    private function pickRegion(string $target): string
+    {
+        return $this->pickDomId($target) . '-list';
     }
 
     private function pickFormId(string $target): string

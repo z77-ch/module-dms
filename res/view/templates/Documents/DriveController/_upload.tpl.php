@@ -28,7 +28,8 @@
  * Image types (DMS-IMAGE-OUT-001 stage 5, board 2026-12-28): each folder option of an image-type
  * folder carries its upload hint (`data-upload-image`, the component checks size and transparency
  * before sending) and its line (`data-dms-image-type`). Under «Zielordner» stands «Bildtyp: …»; the
- * switch «Bilder einzeln anpassen» (`adjust_each`, `data-upload-image-adjust`) opens «Bild anpassen»
+ * switch «Bilder einzeln anpassen» (`adjust_each`, `data-upload-image-adjust`; both pieces from
+ * `partials/uploadImageType`, shared with the media picker's upload) opens «Bild anpassen»
  * for the run's pictures, and «Originalbild unverändert ausliefern» is not offered there (the server
  * ignores it in such a folder). drive.js follows a change of the target; without it the server's
  * state for the folder shown first stays, and the server decides either way.
@@ -42,16 +43,10 @@ ob_start();
         <p class="be-form__hint">Es gibt noch keinen Ordner. Bitte zuerst einen Ordner anlegen.</p>
         <?php else: ?>
         <?= $this->partial('partials/folderField', ['selectId' => 'dms-upload-folder', 'nodes' => $folderOptions, 'selected' => $folderId], 'Z77\\Module\\Dms') ?>
-        <p class="be-form__hint" data-dms-image-type-hint<?= $targetType === null ? ' hidden' : '' ?>>Bildtyp: <span data-dms-image-type-text><?= e((string) $targetType) ?></span></p>
+        <?= $this->partial('partials/uploadImageType', ['part' => 'line', 'typeLine' => $targetType, 'live' => true], 'Z77\\Module\\Dms') ?>
         <?php endif; ?>
     </div>
-    <div class="be-form__field" data-z77-field-wrapper data-dms-upload-adjust<?= $targetType === null ? ' hidden' : '' ?>>
-        <label class="be-switch">
-            <input type="checkbox" class="be-switch__input" name="adjust_each" value="1" data-upload-image-adjust data-help-key="adjust_each">
-            <span class="be-switch__track"><span class="be-switch__thumb"></span></span>
-            <span class="be-switch__label">Bilder einzeln anpassen</span>
-        </label>
-    </div>
+    <?= $this->partial('partials/uploadImageType', ['part' => 'switch', 'typeLine' => $targetType, 'live' => true], 'Z77\\Module\\Dms') ?>
     <div class="be-form__field" data-z77-field-wrapper data-dms-upload-original<?= $targetType !== null ? ' hidden' : '' ?>>
         <label class="be-switch">
             <input type="checkbox" class="be-switch__input" name="show_original" value="1">

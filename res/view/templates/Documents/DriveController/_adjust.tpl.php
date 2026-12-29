@@ -89,6 +89,9 @@ $config  = [
             <input type="hidden" name="entity_csrf" value="<?= e($a['entityCsrf']) ?>">
             <input type="hidden" name="seen_at" value="<?= e($a['seenAt']) ?>">
             <input type="hidden" name="ids" value="<?= e($a['idsCsv']) ?>">
+            <?php if (($a['region'] ?? null) !== null): // the host's region that follows «Übernehmen» (the media picker's grid) ?>
+            <input type="hidden" name="region" value="<?= e($a['region']) ?>">
+            <?php endif; ?>
 
             <section class="dms-adjust__step" data-adjust-panel="crop" aria-label="Ausschnitt wählen">
                 <div class="dms-adjust__crop" data-adjust-enhanced hidden>

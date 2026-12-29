@@ -15,6 +15,12 @@
  * Each change of a select asks the server for a new preview after a pause — the server keeps the
  * master and throttles; nothing here decides what is stored (Rule 7).
  *
+ * The queue of an upload run: with «Bilder einzeln anpassen» on, every saved picture answers a
+ * `dms-adjust` command {id, url}; the ids are collected and the dialog opens ONCE for all of them
+ * («1 von 3», «Nächstes Bild»). The Drive's upload window and the media picker load this script for
+ * it; the picker's `url` names its grid (`region=`), which the server refreshes instead of the
+ * Drive's panes. The dialog is a popup, so over a window it stands above it.
+ *
  * Rule 7 besides: no markup built from data, texts with textContent, addresses only from the
  * server (the data island and the answers), no storage.
  */
@@ -404,4 +410,23 @@
     window._Z77 = window._Z77 || {};
     _Z77.scriptInit = _Z77.scriptInit || {};
     _Z77.scriptInit['dms-image-adjust'] = init;
+
+    /* The upload runs its commands once at the end, one after the other: the first `dms-adjust`
+     * starts the queue, the rest join it, and the dialog is asked for after the last one. */
+    var queue = null;
+    if (_Z77.core && _Z77.core.fetch && _Z77.core.fetch.registerCommand) {
+        _Z77.core.fetch.registerCommand('dms-adjust', function (cmd) {
+            var id = parseInt(cmd && cmd.id, 10);
+            if (!(id > 0) || typeof cmd.url !== 'string') return;
+            if (queue === null) {
+                queue = { url: cmd.url, ids: [] };
+                setTimeout(function () {
+                    var q = queue;
+                    queue = null;
+                    _Z77.core.fetch.get(q.url + (q.url.indexOf('?') === -1 ? '?' : '&') + 'ids=' + q.ids.join(','));
+                }, 0);
+            }
+            if (queue.ids.indexOf(id) === -1) queue.ids.push(id);
+        });
+    }
 }());

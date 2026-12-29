@@ -23,6 +23,8 @@
  * @var string     $formId
  * @var string     $pickUrl
  * @var array<string, string> $keep  the picker's state and the shown folder
+ * @var string     $src      the address of what this grid shows (search, page): `refresh-region`
+ *                           reloads it by this one — after «Bild anpassen» over the picker
  * @var string     $accept
  * @var int|null   $fresh   id of a document this upload just added (marked)
  */
@@ -30,7 +32,7 @@ $noun     = $accept === 'image' ? 'Bild' : 'Dokument';
 $unit     = $accept === 'image' ? 'Bilder' : 'Dokumente';
 $searched = $list->isActive();
 ?>
-<div class="dms-pick__list" data-fetch-region="<?= e($domId) ?>-list" data-dms-pick-grid>
+<div class="dms-pick__list" data-fetch-region="<?= e($domId) ?>-list" data-fetch-region-src="<?= e($src ?? $pickUrl) ?>" data-dms-pick-grid>
     <?php if ($all > 0): ?>
     <form class="be-pick__bar" method="get" action="<?= e($pickUrl) ?>" role="search" data-fetch-region-form>
         <?php foreach ($keep as $name => $value): ?>

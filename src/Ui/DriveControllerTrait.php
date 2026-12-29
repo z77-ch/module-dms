@@ -280,19 +280,38 @@ trait DriveControllerTrait
 
     /**
      * «Bilder einzeln anpassen» was on and the picture is an image type (stage 5): the upload
-     * answer asks the Drive to open «Bild anpassen» — drive.js collects the ids of the run and
-     * opens ONE dialog for all of them once the run is over («2 von 10»). Null otherwise.
+     * answer asks to open «Bild anpassen» — `documents/image-adjust.js` collects the ids of the
+     * run and opens ONE dialog for all of them once the run is over («2 von 10»). Null otherwise.
+     * `$region` names the fetch region the dialog refreshes after «Übernehmen» instead of the
+     * Drive's panes — the media picker's grid ({@see ImageAdjustTrait::adjustRegion()}).
      *
      * @return array{action: string, id: int, url: string}|null
      */
-    private function adjustCommand(Document $doc): ?array
+    private function adjustCommand(Document $doc, ?string $region = null): ?array
     {
         $id = (int) $doc->getId();
         if (!\Z77\Module\Dms\Services\SaveService::adjustRequested($id) || !\Z77\Module\Dms\Services\ImageAdjustService::create()->offers($doc)) {
             return null;
         }
+        $url = $this->groupBase() . '/drive/adjust' . ($region !== null ? '?region=' . rawurlencode($region) : '');
 
-        return ['action' => 'dms-adjust', 'id' => $id, 'url' => $this->groupBase() . '/drive/adjust'];
+        return ['action' => 'dms-adjust', 'id' => $id, 'url' => $url];
+    }
+
+    /**
+     * $response with the upload's «Bild anpassen» request ({@see adjustCommand()}) when there is
+     * one — the success answer of the Drive's upload and of the media picker's upload alike.
+     */
+    private function withAdjustCommand(FetchResponse $response, Document $doc, ?string $region = null): FetchResponse
+    {
+        $adjust = $this->adjustCommand($doc, $region);
+        if ($adjust !== null) {
+            $action = $adjust['action'];
+            unset($adjust['action']);
+            $response->addCommand($action, $adjust);
+        }
+
+        return $response;
     }
 
     /**
@@ -430,6 +449,11 @@ trait DriveControllerTrait
             'src'   => $this->layoutManager->resolveJsPath('documents/chunk-upload', self::DMS_NS),
             'scope' => '[data-z77-popup-body]',
         ]);
+        // «Bilder einzeln anpassen»: the upload's `dms-adjust` commands are collected by the
+        // «Bild anpassen» script (stage 5) — loaded now, so it stands when the run ends.
+        $response->addCommand('load-script', [
+            'src' => $this->layoutManager->resolveJsPath('documents/image-adjust', self::DMS_NS),
+        ]);
         $response->addCommand('bind-upload', ['selector' => '[data-z77-popup-body]']);
 
         return $response;
@@ -449,8 +473,8 @@ trait DriveControllerTrait
         $save    = \Z77\Module\Dms\Services\SaveService::create();
         $options = $this->folderOptions();
         foreach ($options as $i => $option) {
-            $type = $save->effectiveProfile($option['id']);
-            if ($type !== null && $type->isImageType()) {
+            $type = $this->folderImageType($option['id'], $save);
+            if ($type !== null) {
                 $options[$i]['attrs'] = [
                     'data-upload-image'   => $this->imageHintOf($type)->attribute(),
                     'data-dms-image-type' => $this->imageTypeLine($type),
@@ -505,16 +529,7 @@ trait DriveControllerTrait
             $file,
             $folderId,
             (bool) DI::getRequest()->getPostParameter('show_original'),
-            function (Document $doc) use ($folderId): FetchResponse {
-                $response = $this->paneRefresh($folderId, (int) $doc->getId());
-                if (($adjust = $this->adjustCommand($doc)) !== null) {
-                    $action = $adjust['action'];
-                    unset($adjust['action']);
-                    $response->addCommand($action, $adjust);
-                }
-
-                return $response;
-            },
+            fn (Document $doc): FetchResponse => $this->withAdjustCommand($this->paneRefresh($folderId, (int) $doc->getId()), $doc),
             DI::getRequest()->getUploadedFile('poster'), // videos only (P4); else null
             // «Bilder einzeln anpassen» (stage 5): only means something in an image-type folder;
             // the server decides (a transparent picture into a JPG type is then stored, not refused).

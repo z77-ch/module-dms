@@ -31,8 +31,15 @@ use Z77\Core\DI,
  * of the stage — and serve only files of the document's own preview directory by a name the
  * service wrote.
  *
- * URL (host-relative): `drive/adjust?ids=&pos=` · `drive/adjust-apply` · `drive/adjust-preview`
+ * URL (host-relative): `drive/adjust?ids=&pos=&region=` · `drive/adjust-apply` · `drive/adjust-preview`
  * · `drive/adjust-stage?id=` · `drive/adjust-file?id=&f=` · `drive/adjust-discard`.
+ *
+ * Behind the dialog: the Drive's panes follow every «Übernehmen». A queue opened with `region`
+ * (the media picker's upload, owner 2026-12-28: the picker's upload is equipped like the Drive's)
+ * refreshes THAT fetch region instead (`refresh-region` — the picker's grid reloads by its own
+ * address, which the picker judges again), and at the end only the dialog closes: the picker
+ * window below stays, so the person goes on and chooses the picture. The name is only a DOM name
+ * ({@see adjustRegion()}); the gates are the same for every caller.
  */
 trait ImageAdjustTrait
 {
@@ -51,7 +58,7 @@ trait ImageAdjustTrait
         $pos = max(0, min(count($ids) - 1, (int) $request->getGetParameter('pos')));
 
         try {
-            return $this->adjustDialog($ids, $pos);
+            return $this->adjustDialog($ids, $pos, self::adjustRegion($request->getGetParameter('region')));
         } catch (NotFoundException) {
             return $this->fetchError('Kein Bild zum Anpassen gefunden.');
         }
@@ -60,7 +67,8 @@ trait ImageAdjustTrait
     /**
      * «Übernehmen»: crop and values validated and computed ({@see ImageAdjustService::apply()}).
      * Answers the next picture of the queue (the dialog stays, the panes behind refresh) or, at
-     * the end of the queue, the panes and the dialog closed. A refusal stays in the dialog.
+     * the end of the queue, the panes and the dialog closed — with `region`, that region instead
+     * of the panes ({@see adjustBehind()}). A refusal stays in the dialog.
      */
     #[Fetch, HttpMethod('POST')]
     protected function adjustApplyAction(): HtmlResponse|FetchResponse
@@ -101,12 +109,13 @@ trait ImageAdjustTrait
         }
 
         $this->messageService->pushFlash('success', 'Bild «' . $doc->getDisplayName() . '» angepasst');
-        $ids  = $this->adjustQueue((string) ($body['ids'] ?? ''));
-        $next = array_search($id, $ids, true);
+        $ids    = $this->adjustQueue((string) ($body['ids'] ?? ''));
+        $region = self::adjustRegion($body['region'] ?? null);
+        $next   = array_search($id, $ids, true);
         if ($next !== false && $next + 1 < count($ids)) {
             try {
-                $response = $this->adjustDialog($ids, $next + 1);
-                foreach ($this->paneCommands($this->buildViewModel($doc->getFolderId(), $id)) as $command) {
+                $response = $this->adjustDialog($ids, $next + 1, $region);
+                foreach ($this->adjustBehind($doc, $region) as $command) {
                     $action = $command['action'];
                     unset($command['action']);
                     $response->addCommand($action, $command);
@@ -117,8 +126,14 @@ trait ImageAdjustTrait
                 // the next one went meanwhile: the run ends here
             }
         }
+        if ($region === null) {
+            return $this->paneRefresh($doc->getFolderId(), $id);
+        }
 
-        return $this->paneRefresh($doc->getFolderId(), $id);
+        // Only the dialog closes (a popup over the picker window): the picker stays for the choice.
+        return $this->fetch()
+            ->addCommand('refresh-region', ['name' => $region])
+            ->addCommand('close-modal');
     }
 
     /**
@@ -218,12 +233,13 @@ trait ImageAdjustTrait
     }
 
     /**
-     * The dialog of one picture of the queue.
+     * The dialog of one picture of the queue. `$region`: the fetch region it refreshes after
+     * «Übernehmen» (carried by its form and by «Nächstes Bild»), null = the Drive's panes.
      *
      * @param list<int> $ids
      * @throws NotFoundException
      */
-    private function adjustDialog(array $ids, int $pos): HtmlResponse
+    private function adjustDialog(array $ids, int $pos, ?string $region = null): HtmlResponse
     {
         $id    = $ids[$pos];
         $state = ImageAdjustService::create()->state($id);
@@ -240,7 +256,10 @@ trait ImageAdjustTrait
                 'file'       => $doc->getDisplayName() . ', ' . $doc->getWidth() . ' × ' . $doc->getHeight() . ' Pixel, ' . $this->humanSize($doc->getSizeBytes()),
                 'idsCsv'     => implode(',', $ids),
                 'pos'        => $pos,
-                'nextUrl'    => $pos + 1 < count($ids) ? $this->groupBase() . '/drive/adjust?ids=' . implode(',', $ids) . '&pos=' . ($pos + 1) : null,
+                'nextUrl'    => $pos + 1 < count($ids)
+                    ? $this->groupBase() . '/drive/adjust?ids=' . implode(',', $ids) . '&pos=' . ($pos + 1) . ($region !== null ? '&region=' . rawurlencode($region) : '')
+                    : null,
+                'region'     => $region,
                 'stageUrl'   => $this->groupBase() . '/drive/adjust-stage?id=' . $id,
                 'applyUrl'   => $this->groupBase() . '/drive/adjust-apply',
                 'previewUrl' => $this->groupBase() . '/drive/adjust-preview',
@@ -277,6 +296,32 @@ trait ImageAdjustTrait
         }
 
         return $ids;
+    }
+
+    /**
+     * What follows behind the dialog after «Übernehmen» while the queue goes on: the Drive's panes
+     * for the picture's folder, or the region the queue was opened for.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function adjustBehind(Document $doc, ?string $region): array
+    {
+        if ($region !== null) {
+            return [['action' => 'refresh-region', 'name' => $region]];
+        }
+
+        return $this->paneCommands($this->buildViewModel($doc->getFolderId(), (int) $doc->getId()));
+    }
+
+    /**
+     * The fetch region a queue refreshes instead of the Drive's panes — a plain DOM name
+     * (`dms-pick-<field>-list`), else null. It only names what the page reloads by its own
+     * address, so nothing else is trusted; the pattern keeps it a valid attribute value for the
+     * selector `refresh-region` builds.
+     */
+    private static function adjustRegion(mixed $value): ?string
+    {
+        return is_string($value) && preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,127}$/', $value) === 1 ? $value : null;
     }
 
     /** @return array<string, string>|null the posted crop fields, null when none came */
@@ -316,6 +361,18 @@ trait ImageAdjustTrait
     private function imageTypeName(ImageProfile $type): string
     {
         return mb_strtoupper(mb_substr($type->name, 0, 1)) . mb_substr($type->name, 1);
+    }
+
+    /**
+     * The image type a folder resolves to (its own, an ancestor's or the partition's), or null —
+     * a legacy profile is none. The ONE question behind the image-type pieces of an upload: the
+     * Drive's folder options and the media picker's shown folder.
+     */
+    private function folderImageType(int $folderId, ?\Z77\Module\Dms\Services\SaveService $save = null): ?ImageProfile
+    {
+        $type = ($save ?? \Z77\Module\Dms\Services\SaveService::create())->effectiveProfile($folderId);
+
+        return $type !== null && $type->isImageType() ? $type : null;
     }
 
     /** The upload component's hint for a target folder of this type (UPLOAD-IMAGE-001). */

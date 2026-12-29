@@ -7,7 +7,8 @@
  *
  * Left the folder tree below the picker's root (readable folders only, RF-4), right the shown
  * folder: its delivery, the upload component (THE upload, `drop` shape — into THIS folder, through
- * the user path) and the grid with its search by file name and its pager ({@see _pickGrid.tpl.php},
+ * the user path; for an image-type folder with the line «Bildtyp: …», the component's image hint
+ * and «Bilder einzeln anpassen», as in the Drive) and the grid with its search by file name and its pager ({@see _pickGrid.tpl.php},
  * a fetch region of its own: searching or paging leaves the upload alone). A folder click loads the
  * picker anew into this window (`data-window-link`), without the search, so the upload is bound
  * again with the new folder in its form; an upload replaces only the grid. A grid item is a submit
@@ -28,6 +29,7 @@
  * @var array<string, mixed>|null $grid  what `_pickGrid` renders (null: no folder shown)
  * @var \Z77\Shared\Upload\UploadPolicy|null $uploadPolicy
  * @var string|null $uploadNote    why there is no upload here (shown instead)
+ * @var string|null $imageType     the shown folder's image type («Kachel · 1100 × 1600 · WebP»), null = none
  * @var bool        $public
  * @var string      $accept
  * @var string|null $treeNote      shown when no folder can be offered
@@ -95,6 +97,14 @@ $modeBadge = ['public' => 'badge--success', 'protected' => 'badge--muted', 'seal
             <?php foreach ($keep as $name => $value): ?>
             <input type="hidden" name="<?= e($name) ?>" value="<?= e((string) $value) ?>">
             <?php endforeach; ?>
+            <?php if (($imageType ?? null) !== null): ?>
+            <?php // The folder's image type, as in the Drive's upload window (DMS-IMAGE-OUT-001):
+                  // its line and «Bilder einzeln anpassen» — the same partial. ?>
+            <div class="be-form__grid be-form__grid--single">
+                <?= $this->partial('partials/uploadImageType', ['part' => 'line', 'typeLine' => $imageType], 'Z77\\Module\\Dms') ?>
+                <?= $this->partial('partials/uploadImageType', ['part' => 'switch', 'typeLine' => $imageType], 'Z77\\Module\\Dms') ?>
+            </div>
+            <?php endif; ?>
             <?php $uploadFields = (string) ob_get_clean(); ?>
             <?= $this->partial('partials/upload', ['policy' => $uploadPolicy, 'fields' => $uploadFields], 'Z77\\Shared') ?>
             <?php elseif ($uploadNote !== null): ?>

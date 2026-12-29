@@ -364,7 +364,7 @@
         chunkDownload(link);
     });
 
-    /* ── image types: upload target, «Bild anpassen», «Neu rechnen» (DMS-IMAGE-OUT-001 stage 5) ──
+    /* ── image types: upload target, «Neu rechnen» (DMS-IMAGE-OUT-001 stage 5) ──
      *
      * Upload: each folder option of an image-type folder carries its line (`data-dms-image-type`,
      * server-built). A change of the target shows «Bildtyp: …», offers «Bilder einzeln anpassen»
@@ -393,30 +393,13 @@
         });
     });
 
-    /* «Bilder einzeln anpassen»: every saved picture of the run answers a `dms-adjust` command
-     * {id, url}. The upload runs its commands once at the end, one after the other: the ids are
-     * collected and the dialog opens once, for all of them («1 von 3», «Nächstes Bild»). */
-    var adjustQueue = null;
-
+    /* «Bilder einzeln anpassen»: the upload's `dms-adjust` commands are collected by
+     * `documents/image-adjust.js` (loaded with the upload window), shared with the media picker. */
     function fetchReady() {
         return !!(window._Z77 && _Z77.core && _Z77.core.fetch);
     }
 
     if (fetchReady()) {
-        _Z77.core.fetch.registerCommand('dms-adjust', function (cmd) {
-            var id = parseInt(cmd && cmd.id, 10);
-            if (!(id > 0) || typeof cmd.url !== 'string') return;
-            if (adjustQueue === null) {
-                adjustQueue = { url: cmd.url, ids: [] };
-                setTimeout(function () {
-                    var q = adjustQueue;
-                    adjustQueue = null;
-                    _Z77.core.fetch.get(q.url + '?ids=' + q.ids.join(','));
-                }, 0);
-            }
-            if (adjustQueue.ids.indexOf(id) === -1) adjustQueue.ids.push(id);
-        });
-
         _Z77.core.fetch.registerCommand('dms-recompute', function (cmd) {
             recompute(cmd);
         });
