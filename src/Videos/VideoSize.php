@@ -148,7 +148,7 @@ final class VideoSize
     /**
      * Delivery only ({@see MediaVideo}): which file plays in this size when it has none of its own. One of
      * the size's aspect, else those of the nearest aspect; among them the smallest that covers the size,
-     * else the largest (video-type-bauplan §12). How the page shows a file of another shape: {@see MediaVideo::forPath()}.
+     * else the largest (video-type-bauplan §12). How the page shows a file of another shape: {@see MediaVideo::of()}.
      *
      * @param array<string, array{w: int, h: int}> $files key => dimensions, all above 0
      * @return string|null the key; null only without a file

@@ -2,7 +2,6 @@
 
 namespace Z77\Module\Dms\Videos;
 
-use Z77\Module\Dms\Blob\BlobStorage;
 use Z77\Module\Dms\Entities\Document;
 use Z77\Module\Dms\Services\DocumentService;
 
@@ -22,8 +21,8 @@ final class MediaVideo
     }
 
     /**
-     * The display video at the structural slug path (`'front/slider/see.mp4'`), only when `/media`
-     * hands it to anybody; null for everything else, a plain video included.
+     * The display video with this id or at this structural slug path (`'front/slider/see.mp4'`,
+     * {@see DocumentService::named()}), only when `/media` hands it to anybody; null for everything else, a plain video included.
      *
      * - `sources`: in the order of the config, the size without `media` last — a browser takes the
      *   FIRST source whose condition holds. `width` / `height` = the configured size (the slot), not
@@ -36,15 +35,10 @@ final class MediaVideo
      *
      * @return array{sources: list<array{src: string, type: string, media: ?string, width: int, height: int, poster: ?string}>, poster: ?string, width: int, height: int, fit: ?string}|null
      */
-    public function forPath(string $path): ?array
+    public function of(int|string $document): ?array
     {
-        $segments = array_values(array_filter(explode('/', $path), static fn(string $s): bool => $s !== ''));
-        $hit      = $this->docs->resolve($segments);
-        if ($hit === null || $hit['variant'] !== BlobStorage::ORIGINAL) {
-            return null;
-        }
-        $doc = $hit['document'];
-        $set = VideoSet::of($doc);
+        $doc = $this->docs->named($document);
+        $set = $doc !== null ? VideoSet::of($doc) : null;
         if ($set === null || !$this->docs->isPubliclyDelivered($doc)) {
             return null;
         }

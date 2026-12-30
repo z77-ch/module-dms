@@ -1031,6 +1031,32 @@ final class DocumentService
     }
 
     /**
+     * The live document a template names: by its id (what a form field stores) or by the structural
+     * slug path of its original (`'front/kacheln/see.jpg'`; a variant's path names none). The one
+     * resolver behind {@see \mediaSrcset()} and {@see \mediaVideo()}. No gate: the caller asks
+     * {@see isPubliclyDelivered()}.
+     */
+    public function named(int|string $document): ?Document
+    {
+        if (is_int($document)) {
+            return $this->get($document);
+        }
+        $hit = $this->resolve(array_values(array_filter(explode('/', $document), static fn (string $s): bool => $s !== '')));
+
+        return $hit !== null && $hit['variant'] === BlobStorage::ORIGINAL ? $hit['document'] : null;
+    }
+
+    /**
+     * `alt` and `caption` of a document in the current request language, raw ('' = none).
+     *
+     * @return array{alt: string, caption: string}
+     */
+    public function textsOf(Document $doc): array
+    {
+        return ['alt' => $this->localizeMap($doc->getAltMap()), 'caption' => $this->localizeMap($doc->getCaptionMap())];
+    }
+
+    /**
      * Resolve a `{ lang: text }` map to the current request language, falling back to the i18n
      * default language, then to the empty string (the {@see t()} resolution order).
      *

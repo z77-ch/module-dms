@@ -37,7 +37,7 @@ use Z77\Core\DI,
  *
  * Gates (Rule 7): everything goes through {@see VideoTypeService} and {@see ChunkedUploadService}, which
  * judge it again at «Übernehmen» — the uploads are the caller's own and begun for the folder, `write` on
- * the folder for a new video, `manage` on a stored one. Every action is `#[Fetch]`; the POSTs of the window
+ * the folder for a new video, `manage` on a stored one (the picker: {@see VideoTypeService::inSlot()}). Every action is `#[Fetch]`; the POSTs of the window
  * carry the per-entity token besides.
  *
  * URL (host-relative): `drive/video?folder=|doc=&uploads=[&type=&assign=&shown=&fresh=&name=&part=1][&region=]`
@@ -74,7 +74,7 @@ trait VideoAssignTrait
         $part    = (bool) $request->getGetParameter('part');
 
         try {
-            $service = VideoTypeService::create();
+            $service = $mount->videos;
             $state   = $docId !== null ? $service->stateOf($docId, $uploads, $type) : $service->state($folder, $uploads, $type);
         } catch (NotFoundException) {
             return $this->fetchError($docId !== null ? 'Video anpassen nicht möglich (keine Verwaltungsrechte).' : 'Video zuordnen nicht möglich (fehlendes Recht).');
@@ -154,7 +154,7 @@ trait VideoAssignTrait
         $why    = 'nicht angekommen';
         try {
             if ($frame !== null) {
-                $doc = VideoTypeService::create()->poster(
+                $doc = $mount->videos->poster(
                     $docId,
                     (string) $request->getPostParameter('size'),
                     $frame,
@@ -209,7 +209,7 @@ trait VideoAssignTrait
         $second = $body['second'] ?? null;
 
         try {
-            $service = VideoTypeService::create();
+            $service = $mount->videos;
             $doc     = $docId !== null
                 ? $service->applyTo($docId, $text('type'), $assign, $text('seen_at'), null, $second, self::videoPerson())
                 : $service->apply($folder, $text('type'), $text('name'), $assign, $second, ($body['overwrite'] ?? false) === true, self::videoPerson());
@@ -276,6 +276,7 @@ trait VideoAssignTrait
             ],
             transport: $this->driveChunkTransport(ChunkedUploadService::create()) + ['always' => true, 'finish' => 'chunk-stage', 'doc' => $docId, 'region' => $region],
             behind: fn (Document $doc): FetchResponse => $this->videoBehind($doc, $region),
+            videos: VideoTypeService::create(),
             region: $region,
         );
     }

@@ -57,7 +57,8 @@ if (!function_exists('mediaImage')) {
 
 if (!function_exists('mediaSrcset')) {
     /**
-     * Responsive image bundle for a DMS image addressed by its structural slug path — the
+     * Responsive image bundle for a DMS image, addressed by its document id (what a form field
+     * stores, int) or its structural slug path (string) — the
      * template twin of the `media-image` content block: the SAME srcset candidates
      * ({@see \Z77\Module\Dms\Images\MediaSrcset::candidates()}). For an image-type document
      * (its folder's profile names a `format`) the type's sizes, cropped to the slot's aspect;
@@ -65,14 +66,14 @@ if (!function_exists('mediaSrcset')) {
      * it before its folder becomes an image type. The template writes `sizes` itself (it knows
      * its layout).
      *
-     *   <?php if ($img = mediaSrcset('front/kacheln/see.jpg')): ?>
+     *   <?php if ($img = mediaSrcset('front/kacheln/see.jpg')): ?>   // or mediaSrcset($tileId)
      *   <img src="<?= e($img['src']) ?>"
      *        <?php if ($img['srcset'] !== ''): ?>srcset="<?= e($img['srcset']) ?>" sizes="(max-width: 600px) 100vw, 33vw"<?php endif; ?>
      *        <?php if ($img['width']): ?>width="<?= e((string) $img['width']) ?>" height="<?= e((string) $img['height']) ?>"<?php endif; ?>
      *        alt="<?= e($img['alt']) ?>" loading="lazy" decoding="async">
      *   <?php endif; ?>
      *
-     * Returns null when the path names no image that `/media` hands to anybody (not uploaded,
+     * Returns null when the id or path names no image that `/media` hands to anybody (not uploaded,
      * wrong slug, ambiguous, deleted, not public, inactive), and for an image-type document
      * without its sizes («Fassungen fehlen» — never its original instead). `src` is the largest
      * candidate, `width`/`height` are its own; `srcset` is '' only for an image without measured
@@ -80,22 +81,22 @@ if (!function_exists('mediaSrcset')) {
      *
      * @return array{src: string, srcset: string, width: ?int, height: ?int, alt: string, caption: string}|null
      */
-    function mediaSrcset(string $path): ?array
+    function mediaSrcset(int|string $document): ?array
     {
         static $srcsets = null;
         $srcsets ??= new MediaSrcset(DocumentService::create());
 
-        return $srcsets->forPath($path);
+        return $srcsets->of($document);
     }
 }
 
 if (!function_exists('mediaVideo')) {
     /**
-     * A display video (a document of a folder with a video type) addressed by its structural slug
-     * path: one source per configured size with its media condition, the poster, the size of the
-     * slot and the `object-fit` the page needs ({@see \Z77\Module\Dms\Videos\MediaVideo::forPath()}).
+     * A display video (a document of a folder with a video type), addressed by its document id (int)
+     * or its structural slug path (string): one source per configured size with its media condition, the poster, the size of the
+     * slot and the `object-fit` the page needs ({@see \Z77\Module\Dms\Videos\MediaVideo::of()}).
      *
-     *   <?php if ($v = mediaVideo('front/slider/see.mp4')): ?>
+     *   <?php if ($v = mediaVideo('front/slider/see.mp4')): ?>   // or mediaVideo($tileId)
      *   <video width="<?= e((string) $v['width']) ?>" height="<?= e((string) $v['height']) ?>"
      *          <?php if ($v['poster']): ?>poster="<?= e($v['poster']) ?>"<?php endif; ?>
      *          <?php if ($v['fit']): ?>style="object-fit: <?= e($v['fit']) ?>"<?php endif; ?>
@@ -107,16 +108,16 @@ if (!function_exists('mediaVideo')) {
      *   <?php endif; ?>
      *
      * Print the sources in the order given: a browser takes the first one that matches. Returns null
-     * when the path names no display video that `/media` hands to anybody (a plain video or an image
+     * when the id or path names no display video that `/media` hands to anybody (a plain video or an image
      * too). Still `e()`-escape every value. The service is built once per request.
      *
      * @return array{sources: list<array{src: string, type: string, media: ?string, width: int, height: int, poster: ?string}>, poster: ?string, width: int, height: int, fit: ?string}|null
      */
-    function mediaVideo(string $path): ?array
+    function mediaVideo(int|string $document): ?array
     {
         static $videos = null;
         $videos ??= new MediaVideo(DocumentService::create());
 
-        return $videos->forPath($path);
+        return $videos->of($document);
     }
 }

@@ -21,9 +21,9 @@
 <p>Nimmt der Ordner Videos (Zeile «Videotyp»), ziehst du die MP4-Dateien <strong>eines</strong> Videos zusammen in die Ablage, eine je Grösse. Danach öffnet sich «Video zuordnen»; erst <strong>Übernehmen</strong> speichert das Video. Kam es allein, steht es danach gleich im Feld.</p>
 <ul>
     <li><strong>Das Feld ist leer oder enthält ein Bild:</strong> Es entsteht ein neues Video.</li>
-    <li><strong>Das Feld enthält schon ein Video dieses Ordners:</strong> Neue MP4 ergänzen dieses Video, zum Beispiel um die Grösse für das Handy. Passt die Datei nur auf eine besetzte Grösse, ersetzt sie dort die alte. Die Änderung gilt überall, wo das Video verwendet wird.</li>
+    <li><strong>Das Feld enthält schon ein Video dieses Ordners:</strong> Neue MP4 ergänzen dieses Video, zum Beispiel um die Grösse für das Handy. Auch das Poster lässt sich ändern. Die Änderung gilt überall, wo das Video verwendet wird.</li>
     <li><strong>Ein ganz anderes Video:</strong> zuerst im Formular <strong>Entfernen</strong>, dann hochladen.</li>
-    <li>Ergänzen kannst du nur ein Video, das du selbst hochgeladen hast oder verwalten darfst.</li>
+    <li><strong>Ergänzen und das Poster ändern</strong> darf jeder, der in diesen Ordner hochladen darf, auch beim Video einer anderen Person. <strong>Eine vorhandene Grösse ersetzen oder wegnehmen</strong> darf nur, wer das Video hochgeladen hat oder verwalten darf: Die alte Datei ist danach gelöscht.</li>
 </ul>
 
 <h3>Aus dem Drive</h3>

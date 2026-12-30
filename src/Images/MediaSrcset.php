@@ -2,7 +2,6 @@
 
 namespace Z77\Module\Dms\Images;
 
-use Z77\Module\Dms\Blob\BlobStorage;
 use Z77\Module\Dms\Entities\Document;
 use Z77\Module\Dms\Services\DocumentService;
 
@@ -26,7 +25,7 @@ use Z77\Module\Dms\Services\DocumentService;
  *   still carries an image-type record (stale type rows before the rebuild, stage 5).
  *
  * No gate here: the caller decides what is publicly delivered ({@see DocumentService::isPubliclyDelivered()}),
- * except {@see forPath()}, which is the helper's whole answer and gates itself.
+ * except {@see of()}, which is the helper's whole answer and gates itself.
  */
 final class MediaSrcset
 {
@@ -60,25 +59,20 @@ final class MediaSrcset
     }
 
     /**
-     * The template bundle behind {@see \mediaSrcset()}: the document at the structural slug path
-     * (`'front/kacheln/see.jpg'`, the path names the original), only when it is an image that
+     * The template bundle behind {@see \mediaSrcset()}: the document with this id or at this structural
+     * slug path ({@see DocumentService::named()}), only when it is an image that
      * `/media` hands to anybody. `src` = the largest candidate (a browser without srcset gets
      * the sharpest one), `width`/`height` of it; `srcset` the `<url> <w>w` list; `alt` /
-     * `caption` in the current request language ({@see DocumentService::imageForPath()}).
+     * `caption` in the current request language ({@see DocumentService::textsOf()}).
      * A legacy image without measured sizes (an SVG): `src` = the original, `srcset` = ''.
      * Values are raw — the template `e()`-escapes every one.
      *
      * @return array{src: string, srcset: string, width: ?int, height: ?int, alt: string, caption: string}|null
      */
-    public function forPath(string $path): ?array
+    public function of(int|string $document): ?array
     {
-        $segments = array_values(array_filter(explode('/', $path), static fn($s) => $s !== ''));
-        $hit      = $this->docs->resolve($segments);
-        if ($hit === null || $hit['variant'] !== BlobStorage::ORIGINAL) {
-            return null;
-        }
-        $doc = $hit['document'];
-        if ($doc->getKind() !== DocumentKind::Image->value || !$this->docs->isPubliclyDelivered($doc)) {
+        $doc = $this->docs->named($document);
+        if ($doc === null || $doc->getKind() !== DocumentKind::Image->value || !$this->docs->isPubliclyDelivered($doc)) {
             return null;
         }
         $candidates = $this->candidates($doc);
@@ -95,16 +89,13 @@ final class MediaSrcset
         } else {
             $src = end($candidates);
         }
-        $texts = $this->docs->imageForPath($path);
 
         return [
             'src'     => $src['url'],
             'srcset'  => implode(', ', array_map(static fn(array $c): string => $c['url'] . ' ' . $c['w'] . 'w', $candidates)),
             'width'   => $src['w'],
             'height'  => $src['h'],
-            'alt'     => $texts['alt'] ?? '',
-            'caption' => $texts['caption'] ?? '',
-        ];
+        ] + $this->docs->textsOf($doc);
     }
 
     /**

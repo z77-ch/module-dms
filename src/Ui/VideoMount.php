@@ -2,7 +2,8 @@
 namespace Z77\Module\Dms\Ui;
 
 use Z77\Core\Http\Response\FetchResponse,
-    Z77\Module\Dms\Entities\Document
+    Z77\Module\Dms\Entities\Document,
+    Z77\Module\Dms\Services\VideoTypeService
 ;
 
 /**
@@ -17,12 +18,14 @@ final class VideoMount
      *        `window` always has a query, the script appends to it
      * @param array<string, mixed> $transport the `dms-chunk` config of the window's own upload zone
      * @param \Closure(Document): FetchResponse $behind what happens behind the window, which it closes
+     * @param VideoTypeService $videos the service that judges the right on a stored video: the picker's knows its folder
      * @param string|null $region the fetch region the Drive's requests name; the picker derives its own
      */
     public function __construct(
         public readonly array $urls,
         public readonly array $transport,
         public readonly \Closure $behind,
+        public readonly VideoTypeService $videos,
         public readonly ?string $region = null,
     ) {
     }

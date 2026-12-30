@@ -29,8 +29,8 @@ use Z77\Core\DI,
  * folder id, and an upload begun for another folder is refused.
  *
  * The field's video (`value`, sent by `media-field.js`) is the target when it is a display video in the
- * slot: the files ADD to it, which takes `manage` on it (its uploader has that as owner) — asked before
- * the first byte is sent. Anything else in the field → a new video. The browser names no other document.
+ * slot: the files ADD to it, for which `write` on the slot is enough (owner 2026-12-30; replacing or
+ * removing a stored file takes `manage`: {@see VideoTypeService::inSlot()}). Anything else in the field → a new video. The browser names no other document.
  *
  * One run = one video. A new one that came alone is chosen after «Übernehmen», like a single picture:
  * `dms-pick-fresh {video}` with the staged file, `dms-adjusted {video}` with the answer, `media-pick.js`
@@ -211,9 +211,9 @@ trait MediaVideoTrait
         }
         $name = '«' . $doc->getDisplayName() . '»';
         try {
-            VideoTypeService::create()->assertChangeable((int) $doc->getId());
+            VideoTypeService::inSlot((int) $folder->getId())->assertChangeable((int) $doc->getId());
         } catch (NotFoundException) {
-            return $name . ' darfst du nicht ändern. Für ein anderes Video zuerst das Feld mit «Entfernen» leeren.';
+            return $name . ' lässt sich nicht ändern. Für ein anderes Video zuerst das Feld mit «Entfernen» leeren.';
         } catch (VideoAssignRefused $e) {
             return $name . ': ' . $e->getMessage();
         }
@@ -282,6 +282,7 @@ trait MediaVideoTrait
                 ->addCommand('refresh-region', ['name' => $region])
                 ->addCommand('close-modal')
                 ->addCommand('dms-adjusted', ['region' => $region, 'id' => (int) $doc->getId(), 'video' => true]),
+            videos: VideoTypeService::inSlot((int) $state['slot']),
         );
     }
 
