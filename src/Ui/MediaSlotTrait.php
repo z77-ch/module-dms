@@ -40,6 +40,10 @@ use Z77\Core\DI,
  *   form for the copy, so the choice is judged like any other ({@see MediaPickerTrait::pickChoose()});
  *   closed without it, the copy stays in the folder and the field as it was.
  *
+ * A picture uploaded again (same name, same bytes) is not stored twice: the one that is there is chosen
+ * like a fresh one, with «Bilder einzeln anpassen» after «Bild anpassen» for it (owner 2026-12-30: «es
+ * sollte ja überschrieben werden können») — if the person may ({@see pickExistingRefusal()}).
+ *
  * `value` (the id the field holds) only marks a tile, `label` only names the window.
  */
 trait MediaSlotTrait
@@ -278,5 +282,63 @@ trait MediaSlotTrait
             'id'     => (int) $doc->getId(),
             'adjust' => $this->adjustCommand($doc, $region) !== null,
         ]);
+    }
+
+    /**
+     * The answer for a picture that is already in the slot: the commands of a fresh upload, or why the
+     * person cannot use it here; null = no picture (a film has its own window), nothing to add. The mark
+     * `known` lets «Bild anpassen» say that a change shows wherever the picture is used.
+     * Not {@see DriveControllerTrait::adjustCommand()}: that one asks what the SAVE noted, and nothing was saved.
+     *
+     * @param array<string, mixed>          $state
+     * @param \Closure(int): FetchResponse $shown the grid with that document marked
+     */
+    private function pickExisting(int $id, array $state, bool $adjustEach, \Closure $shown): FetchResponse|string|null
+    {
+        $why = $this->pickExistingRefusal($id, $state, $adjustEach);
+        if ($why !== null) {
+            return $why;
+        }
+        $doc = $this->readableDoc($id);
+        if ($doc === null || !MediaField::accepts('image', $doc->getKind())) {
+            return null;
+        }
+        $region   = $this->pickRegion($state['target']);
+        $adjust   = $adjustEach && ImageAdjustService::create()->offers($doc);
+        $response = $shown($id)->addCommand('dms-pick-fresh', ['region' => $region, 'id' => $id, 'adjust' => $adjust]);
+
+        return $adjust
+            ? $response->addCommand('dms-adjust', ['id' => $id, 'url' => $this->groupBase() . '/drive/adjust?region=' . rawurlencode($region), 'known' => true])
+            : $response;
+    }
+
+    /**
+     * Why the document that is already in the slot is not chosen for this person, or null. The same
+     * judgement as a click on its tile ({@see MediaField::refusal()}: readable, in the slot, one of its
+     * types, delivered as the field asks) and, for the switch, the right «Bild anpassen» demands. The
+     * sentence names neither number nor name of a document the person may not read.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function pickExistingRefusal(int $id, array $state, bool $adjustEach): ?string
+    {
+        $doc = $this->readableDoc($id);
+        if ($doc === null) {
+            return 'Die vorhandene Datei darfst du nicht verwenden.';
+        }
+        if (!MediaField::accepts('image', $doc->getKind())) {
+            return null;
+        }
+        if (MediaField::refusal($id, ['slot' => $state['slot'], 'public' => $state['public']]) !== null) {
+            $why = MediaField::typeRefusal($doc, FolderRules::create()->of((int) $state['slot'])->list)
+                ?? ($state['public'] ? MediaField::publicRefusal($doc, $this->docService()) : null);
+
+            return 'Das vorhandene Bild ist hier nicht wählbar' . ($why !== null ? ': ' . $why : '') . '.';
+        }
+        $service = ImageAdjustService::create();
+
+        return $adjustEach && $service->isAdjustable($doc) && !$service->offers($doc)
+            ? 'Das vorhandene Bild darfst du nicht anpassen. Ein Klick darauf wählt es, wie es ist.'
+            : null;
     }
 }

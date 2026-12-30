@@ -11,6 +11,7 @@
 <h3>In diesem Ordner</h3>
 <p>Zeigt, was schon im Ordner liegt. <strong>Ein Klick auf ein Bild oder ein Video wählt es</strong>, das Fenster schliesst sich. Was jetzt im Feld steht, ist umrandet.</p>
 <p>Mit <strong>Dateien hierher ziehen</strong> oder <strong>auswählen</strong> lädst du neue Dateien in den Ordner. Eine einzelne neue Datei steht danach gleich im Feld. Bei mehreren wählst du mit einem Klick.</p>
+<p><strong>Das Bild liegt schon im Ordner</strong> (gleicher Name, gleicher Inhalt): Es gibt keine zweite Kopie, das vorhandene Bild kommt ins Feld. Mit <strong>Bilder einzeln anpassen</strong> öffnet sich vorher «Bild anpassen» für das vorhandene Bild. <strong>Eine Änderung daran gilt überall, wo dieses Bild verwendet wird.</strong> Anpassen darf es nur, wer es hochgeladen hat oder verwalten darf.</p>
 <ul>
     <li>Der Bildtyp ergibt sich aus der Form: hoch oder quer.</li>
     <li>Ein zu kleines Bild wird gespeichert, mit einem Hinweis. Es wird nicht vergrössert.</li>

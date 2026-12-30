@@ -23,7 +23,8 @@
  * `dms-adjust` command {id, url}; the ids are collected and the dialog opens ONCE for all of them
  * («1 von 3», «Nächstes Bild»). The Drive's upload window and the media picker load this script for
  * it; the picker's `url` names its grid (`region=`), which the server refreshes instead of the
- * Drive's panes. The dialog is a popup and stands above the window that asked for it; when that
+ * Drive's panes, and `known` marks a picture that was already in the folder (`&known=` of the dialog's
+ * address, where the server makes a sentence of it). The dialog is a popup and stands above the window that asked for it; when that
  * window itself stands over a popup (the picker over a content form), core.js opens a further dialog
  * in front and the form below stays (the popup stack, POPUP-STACK-001).
  *
@@ -435,7 +436,7 @@
      *
      *  - `load(url, may)` fetches a dialog; `may()` answers 'show' or why not; resolves to 'shown', that
      *    reason, or 'refused' when the server answered no dialog.
-     *  - `collect(url, param, id, region)`: the upload runs its commands once at the end, one after the
+     *  - `collect(url, param, id, region, known)`: the upload runs its commands once at the end, one after the
      *    other: the first command of an address starts a run, the rest join it, and ONE window is asked for
      *    after the last one with all ids (`param=`). One dialog at a time: the next waits until the dialog in
      *    front is closed (not the first popup of the page, which may be a form below that stays open).
@@ -499,7 +500,7 @@
             if (verdict === 'wait' && hold()) { runs.unshift(run); return; }
             if (verdict === 'gone') { drop(run); next(); return; }
             open = true;
-            var url = run.param ? run.url + (run.url.indexOf('?') === -1 ? '?' : '&') + run.param + '=' + run.ids.join(',') : run.url;
+            var url = run.param ? run.url + (run.url.indexOf('?') === -1 ? '?' : '&') + run.param + '=' + run.ids.join(',') + (run.known.length ? '&known=' + run.known.join(',') : '') : run.url;
             load(url, function () { return room(run.region); }).then(function (result) {
                 open = false;
                 if (result === 'wait') runs.unshift(run);
@@ -515,10 +516,11 @@
 
         _Z77.dms.load    = load;
         _Z77.dms.inFront = inFront;
-        _Z77.dms.collect = function (url, param, id, region) {
+        _Z77.dms.collect = function (url, param, id, region, known) {
             var run = runs.filter(function (r) { return r.url === url && r.param === param; })[0];
-            if (!run) add(run = { url: url, param: param, ids: [], region: region || regionOf(url) });
+            if (!run) add(run = { url: url, param: param, ids: [], known: [], region: region || regionOf(url) });
             if (run.ids.indexOf(id) === -1) run.ids.push(id);
+            if (known && run.known.indexOf(id) === -1) run.known.push(id);
         };
         /* The next dialog of a queue: in place of `root` while that one is in front, else in its turn.
          * Resolves to false when `root` is still in front because there is no next one. */
@@ -539,7 +541,7 @@
     if (_Z77.core && _Z77.core.fetch && _Z77.core.fetch.registerCommand) {
         _Z77.core.fetch.registerCommand('dms-adjust', function (cmd) {
             var id = parseInt(cmd && cmd.id, 10);
-            if (id > 0 && typeof cmd.url === 'string') _Z77.dms.collect(cmd.url, 'ids', id);
+            if (id > 0 && typeof cmd.url === 'string') _Z77.dms.collect(cmd.url, 'ids', id, '', cmd.known === true);
         });
 
         /* The dialog of ONE picture, when it is in front. */

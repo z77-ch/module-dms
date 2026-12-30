@@ -38,7 +38,11 @@ use Z77\Core\DI,
  * frame of that type, and `image_type` rides along with preview and «Übernehmen». The service takes
  * only a name of the folder's list.
  *
- * URL (host-relative): `drive/adjust?ids=&pos=&region=&type=` · `drive/adjust-apply` · `drive/adjust-preview`
+ * `known` names the pictures of the queue that were in the folder before the upload (the picker takes the
+ * existing one instead of a second copy, owner 2026-12-30): the dialog then says that a change shows
+ * wherever the picture is used. It is only that sentence; no gate asks it.
+ *
+ * URL (host-relative): `drive/adjust?ids=&pos=&region=&known=&type=` · `drive/adjust-apply` · `drive/adjust-preview`
  * · `drive/adjust-stage?id=` · `drive/adjust-file?id=&f=` · `drive/adjust-discard`.
  *
  * Behind the dialog: the Drive's panes follow every «Übernehmen». A queue opened with `region`
@@ -65,7 +69,7 @@ trait ImageAdjustTrait
         $pos = max(0, min(count($ids) - 1, (int) $request->getGetParameter('pos')));
 
         try {
-            return $this->adjustDialog($ids, $pos, self::adjustRegion($request->getGetParameter('region')), self::adjustType($request->getGetParameter('type')));
+            return $this->adjustDialog($ids, $pos, self::adjustRegion($request->getGetParameter('region')), self::adjustType($request->getGetParameter('type')), self::adjustKnown($request->getGetParameter('known'), $ids));
         } catch (NotFoundException) {
             return $this->fetchError('Kein Bild zum Anpassen gefunden.');
         } catch (ImageAdjustRefused $e) {
@@ -132,7 +136,7 @@ trait ImageAdjustTrait
                 $response->addCommand($action, $command);
             }
 
-            return $response->addCommand('dms-adjust-next', ['id' => $id, 'url' => $this->adjustUrl($ids, $region) . ($next + 1)]);
+            return $response->addCommand('dms-adjust-next', ['id' => $id, 'url' => $this->adjustUrl($ids, $region, self::adjustKnown($body['known'] ?? null, $ids)) . ($next + 1)]);
         }
         if ($region === null) {
             return $this->paneRefresh($doc->getFolderId(), $id);
@@ -249,13 +253,14 @@ trait ImageAdjustTrait
      * the type the person chose in the select «Bildtyp», null = the picture's own.
      *
      * @param list<int> $ids
+     * @param list<int> $known the pictures of the queue that were already in the folder
      * @throws NotFoundException|ImageAdjustRefused
      */
-    private function adjustDialog(array $ids, int $pos, ?string $region = null, ?string $typeName = null): HtmlResponse
+    private function adjustDialog(array $ids, int $pos, ?string $region = null, ?string $typeName = null, array $known = []): HtmlResponse
     {
         $id    = $ids[$pos];
         $state = ImageAdjustService::create()->state($id, $typeName);
-        $url   = $this->adjustUrl($ids, $region);
+        $url   = $this->adjustUrl($ids, $region, $known);
         /** @var Document $doc */
         $doc   = $state['doc'];
         /** @var ImageProfile $type */
@@ -280,7 +285,11 @@ trait ImageAdjustTrait
                 'typeChosen' => $typeName !== null,
                 'typeUrl'    => $url . $pos . '&type=',
                 'region'     => $region,
-                'notice'     => $region !== null ? MediaField::copyNotice($doc) : null,
+                'known'      => implode(',', $known),
+                'notice'     => implode(' ', array_filter([
+                    in_array($id, $known, true) ? 'Dieses Bild war schon im Ordner. Was du hier änderst, gilt überall, wo es verwendet wird.' : null,
+                    $region !== null ? MediaField::copyNotice($doc) : null,
+                ])) ?: null,
                 'stageUrl'   => $this->groupBase() . '/drive/adjust-stage?id=' . $id,
                 'applyUrl'   => $this->groupBase() . '/drive/adjust-apply',
                 'previewUrl' => $this->groupBase() . '/drive/adjust-preview',
@@ -303,10 +312,23 @@ trait ImageAdjustTrait
      * The address of the queue's dialogs, up to the position.
      *
      * @param list<int> $ids
+     * @param list<int> $known
      */
-    private function adjustUrl(array $ids, ?string $region): string
+    private function adjustUrl(array $ids, ?string $region, array $known = []): string
     {
-        return $this->groupBase() . '/drive/adjust?ids=' . implode(',', $ids) . ($region !== null ? '&region=' . rawurlencode($region) : '') . '&pos=';
+        return $this->groupBase() . '/drive/adjust?ids=' . implode(',', $ids) . ($region !== null ? '&region=' . rawurlencode($region) : '')
+            . ($known !== [] ? '&known=' . implode(',', $known) : '') . '&pos=';
+    }
+
+    /**
+     * The `known` CSV of a request, only pictures of the queue.
+     *
+     * @param list<int> $ids
+     * @return list<int>
+     */
+    private static function adjustKnown(mixed $value, array $ids): array
+    {
+        return is_string($value) ? array_values(array_intersect($ids, array_map('intval', explode(',', $value)))) : [];
     }
 
     /**

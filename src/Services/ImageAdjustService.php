@@ -75,13 +75,21 @@ final class ImageAdjustService
     }
 
     /**
-     * Whether «Bild anpassen» is offered for a document — no throw, for the Drive's buttons: a
-     * still JPEG / PNG / WebP that its folder gives an image type, not «Original ausliefern», and the
-     * person has `manage`.
+     * Whether a document is a picture that can be adjusted at all, whoever asks: a still JPEG / PNG /
+     * WebP that its folder gives an image type, not «Original ausliefern».
+     */
+    public function isAdjustable(Document $doc): bool
+    {
+        return $this->typesOf($doc) !== [];
+    }
+
+    /**
+     * Whether «Bild anpassen» is offered for a document — no throw, for the Drive's buttons:
+     * {@see isAdjustable()}, and the person has `manage`.
      */
     public function offers(Document $doc): bool
     {
-        return $this->typesOf($doc) !== [] && $this->authz->allows('document', (int) $doc->getId(), 'manage');
+        return $this->isAdjustable($doc) && $this->authz->allows('document', (int) $doc->getId(), 'manage');
     }
 
     /**

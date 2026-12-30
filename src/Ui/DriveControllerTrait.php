@@ -605,7 +605,12 @@ trait DriveControllerTrait
      * {name, message}`). `$success` builds the answer of the endpoint (its commands) for the
      * saved document. Shared by the Drive's {@see uploadAction} and the media picker's upload.
      *
-     * @param \Closure(Document): FetchResponse $success
+     * `$duplicate` (the picker of one folder) judges the document that is already there: a response = the
+     * person may use it, the answer names its id and carries the commands; a string = why not, shown in the
+     * row (`reason`); null, or no closure (the Drive), = `duplicate {name}` alone.
+     *
+     * @param \Closure(Document): FetchResponse              $success
+     * @param (\Closure(int): (FetchResponse|string|null))|null $duplicate
      */
     private function storeUpload(
         \Z77\Shared\ValueObjects\UploadedFile $file,
@@ -614,6 +619,7 @@ trait DriveControllerTrait
         \Closure $success,
         ?\Z77\Shared\ValueObjects\UploadedFile $poster = null,
         bool $adjustEach = false,
+        ?\Closure $duplicate = null,
     ): FetchResponse {
         $overwrite = (bool) DI::getRequest()->getPostParameter('overwrite');
         // createdBy/owner are backend ids (Principal::fromAuthUser) — a member's id is another
@@ -646,8 +652,13 @@ trait DriveControllerTrait
             return $success($doc)
                 ->setStatus('success')
                 ->setData($data);
-        } catch (DuplicateUploadException) {
-            return $this->fetch()->setStatus('duplicate')->setData(['name' => $name]);
+        } catch (DuplicateUploadException $e) {
+            $answer = $duplicate !== null ? $duplicate($e->documentId) : null;
+            if ($answer instanceof FetchResponse) {
+                return $answer->setStatus('duplicate')->setData(['id' => $e->documentId, 'name' => $name]);
+            }
+
+            return $this->fetch()->setStatus('duplicate')->setData(['name' => $name] + ($answer !== null ? ['reason' => $answer] : []));
         } catch (NameConflictException) {
             return $this->fetch()->setStatus('conflict')->setData(['name' => $name]);
         } catch (\RuntimeException $e) {

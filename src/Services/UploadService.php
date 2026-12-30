@@ -357,7 +357,8 @@ final class UploadService
             $hidden = !($user !== null && $user->isBackendRealm()) && !DocumentService::create()->isActiveChain($existing);
             if (!$hidden && $existing->getChecksum() === $checksum) {
                 throw new DuplicateUploadException(
-                    t('dms.upload.duplicate', ['name' => $file->originalName])
+                    t('dms.upload.duplicate', ['name' => $file->originalName]),
+                    (int) $existing->getId(),
                 );
             }
             if ($existing->isDisplayVideo()) {

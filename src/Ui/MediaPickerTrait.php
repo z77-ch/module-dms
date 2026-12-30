@@ -122,7 +122,8 @@ trait MediaPickerTrait
      * the folder without a search, on the page that holds the new document, the document marked
      * (the component runs it once, after the last file). With «Bilder einzeln anpassen» on, in an
      * image-type folder, also the `dms-adjust` command whose dialog refreshes this grid
-     * ({@see DriveControllerTrait::withAdjustCommand()}).
+     * ({@see DriveControllerTrait::withAdjustCommand()}). A picture that is already in the folder of a
+     * slot is chosen instead of stored again ({@see MediaSlotTrait::pickExisting()}).
      */
     #[Fetch, HttpMethod('POST')]
     protected function pickUploadAction(): FetchResponse
@@ -162,20 +163,28 @@ trait MediaPickerTrait
             return $refuse($message);
         }
 
+        // «Bilder einzeln anpassen»: as in the Drive — the save path decides whether it applies.
+        $adjustEach = (bool) $request->getPostParameter('adjust_each');
+        /** The grid on the page that holds document $id, that one marked. */
+        $shown = function (int $id) use ($state, $folder): FetchResponse {
+            $keep = $this->pickKeep($state, WindowOrigin::of(DI::getRequest()));
+            $grid = (new TemplateRenderer(MediaField::NS))->partial(
+                'Documents/DriveController/_pickGrid',
+                $this->pickGrid($state, $folder, $keep, null, $id),
+            );
+            $scope = '#' . $this->pickDomId($state['target']);
+
+            return $this->fetch()
+                ->addCommand('replace-html', ['target' => $scope . ' [data-dms-pick-grid]', 'html' => $grid])
+                ->addCommand('scroll-to', ['target' => $scope . ' [data-dms-pick-fresh]']);
+        };
+
         return $this->storeUpload(
             $file,
             $folderId,
             false,
-            function (Document $doc) use ($state, $folder, $rootId): FetchResponse {
-                $keep = $this->pickKeep($state, WindowOrigin::of(DI::getRequest()));
-                $grid = (new TemplateRenderer(MediaField::NS))->partial(
-                    'Documents/DriveController/_pickGrid',
-                    $this->pickGrid($state, $folder, $keep, null, (int) $doc->getId()),
-                );
-                $scope    = '#' . $this->pickDomId($state['target']);
-                $response = $this->fetch()
-                    ->addCommand('replace-html', ['target' => $scope . ' [data-dms-pick-grid]', 'html' => $grid])
-                    ->addCommand('scroll-to', ['target' => $scope . ' [data-dms-pick-fresh]']);
+            function (Document $doc) use ($state, $shown): FetchResponse {
+                $response = $shown((int) $doc->getId());
 
                 return $this->withAdjustCommand(
                     $state['slot'] !== null ? $this->withFreshCommand($response, $state['target'], $doc) : $response,
@@ -184,8 +193,8 @@ trait MediaPickerTrait
                 );
             },
             null,
-            // «Bilder einzeln anpassen»: as in the Drive — the save path decides whether it applies.
-            (bool) $request->getPostParameter('adjust_each'),
+            $adjustEach,
+            $state['slot'] !== null ? fn (int $id): FetchResponse|string|null => $this->pickExisting($id, $state, $adjustEach, $shown) : null,
         );
     }
 

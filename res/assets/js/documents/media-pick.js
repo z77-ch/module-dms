@@ -4,7 +4,8 @@
  * window works without them (Rule 7):
  *
  * 1. The CHOICE of an element that has just come into the folder. The server names it with
- *    `dms-pick-fresh {region, id, adjust}` (an upload, «Übernehmen» from the Drive). It is the only
+ *    `dms-pick-fresh {region, id, adjust}` (an upload, also of a picture that was already there; «Übernehmen»
+ *    from the Drive). It is the only
  *    one of its run → it is chosen: at once, or — `adjust`, «Bild anpassen» opens for it — when
  *    that dialog reports `dms-adjusted {region, id}`. With several nothing is chosen: a click does.
  *    Choosing = the picker's own form, submitted by its hidden button; the server judges the id like

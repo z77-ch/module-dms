@@ -87,7 +87,7 @@ $config  = [
     <div class="be-modal__body be-modal__body--blocks">
         <p class="be-list__cell--muted dms-adjust__file"><?= e($a['file']) ?></p>
         <p class="dms-adjust__verdict"><span class="badge badge--<?= $small ? 'warning' : 'success' ?>"><?= e($verdict) ?></span></p>
-        <?php if (($a['notice'] ?? null) !== null): // a protected picture taken over into a public folder (the media picker) ?>
+        <?php if (($a['notice'] ?? null) !== null): // the media picker: a picture that was already there; a protected one taken over into a public folder ?>
         <p class="be-form__hint be-form__hint--warn"><?= e($a['notice']) ?></p>
         <?php endif; ?>
 
@@ -98,6 +98,9 @@ $config  = [
             <input type="hidden" name="ids" value="<?= e($a['idsCsv']) ?>">
             <?php if (($a['region'] ?? null) !== null): // the host's region that follows «Übernehmen» (the media picker's grid) ?>
             <input type="hidden" name="region" value="<?= e($a['region']) ?>">
+            <?php endif; ?>
+            <?php if (($a['known'] ?? '') !== ''): // the pictures of the queue that were there before the upload ?>
+            <input type="hidden" name="known" value="<?= e($a['known']) ?>">
             <?php endif; ?>
 
             <section class="dms-adjust__step" data-adjust-panel="crop" aria-label="Ausschnitt wählen">
