@@ -2,7 +2,8 @@
    2026-12-29). In the host's popup, outside `.dms`: fields, badges, buttons and tabs are the host's
    (`.be-*`), the mat, the panel and the slider are those of «Bild anpassen» (`.dms-adjust__*`). Its own
    is the stage: the film or poster of a file, whole, in the file's own proportions (`--video-w` /
-   `--video-h`). */
+   `--video-h`). Compiled into the host's bundle, not into `dms.css` (see `_image-adjust.scss`,
+   which also declares the tokens). */
 
 .dms-video__form {
     width:     min(58rem, 92vw);
@@ -26,7 +27,7 @@
     max-width:    100%;
     aspect-ratio: var(--video-w) / var(--video-h);
     background:   #e2e2e2;
-    font-size:    var(--font-size-sm, .8125rem);
+    font-size:    var(--dms-adjust-font-size-sm);
 }
 .dms-video__stage--large {
     width:  min(100%, calc(420px * var(--video-w) / var(--video-h)));

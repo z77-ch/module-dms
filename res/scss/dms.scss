@@ -16,7 +16,5 @@
 @use 'components/tree';
 @use 'components/filelist';
 @use 'components/preview';
-// «Bild anpassen» (stage 5): the dialog in the host's popup, outside `.dms`.
-@use 'components/image-adjust';
-// «Video zuordnen» (DMS-VIDEO-TYPE-001): same place, shares the mat and the panel above.
-@use 'components/video-assign';
+// Not here: `components/media`, `components/image-adjust`, `components/video-assign`. They render
+// outside the Drive page too, so the HOST compiles them into its own bundle (css-dms.md).

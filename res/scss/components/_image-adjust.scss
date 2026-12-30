@@ -3,7 +3,20 @@
    menu): its fields, buttons, tabs and selects are the host's (`.be-*`). Its own are the two new
    controls the board decided in black and white — the frame on the stage and the comparison with
    its divider; their colours are literals of that board, not `--dms-*` (css-dms.md). Without the
-   script only the four numbers and the selects show (`[data-adjust-enhanced]` stays hidden). */
+   script only the four numbers and the selects show (`[data-adjust-enhanced]` stays hidden).
+   NOT part of `dms.css`: the media picker opens the dialog over ANY page with a media field. The host
+   compiles this partial INTO its own bundle and binds the tokens below (backend: `base.scss`,
+   `_dms-host.scss`) — as `_media.scss`. */
+
+// What follows the host: small text and our side's tag. Both dialogs, «Video zuordnen» shares them.
+.dms-adjust,
+.dms-video {
+    --dms-adjust-muted:        #6b6b6b;
+    --dms-adjust-accent:       #262626;
+    --dms-adjust-on-accent:    #fff;
+    --dms-adjust-font-size-sm: .8125rem;
+    --dms-adjust-font-size-md: .875rem;
+}
 
 // As wide as the board's step: the stage and its 300 px panel side by side. The popup is then as
 // wide as this (`.be-modal__body--blocks`, `_modal.scss`) and never wider than the browser.
@@ -94,8 +107,8 @@
 .dms-adjust__ends {
     display:         flex;
     justify-content: space-between;
-    color:           var(--be-muted, #6b6b6b);
-    font-size:       var(--font-size-sm, .8125rem);
+    color:           var(--dms-adjust-muted);
+    font-size:       var(--dms-adjust-font-size-sm);
 }
 .dms-adjust__label { font-weight: 600; }
 .dms-adjust__meter {
@@ -112,7 +125,7 @@
     width:      0;
     background: #262626;
 }
-.dms-adjust__reserve-text { font-size: var(--font-size-md, .875rem); }
+.dms-adjust__reserve-text { font-size: var(--dms-adjust-font-size-md); }
 
 .dms-adjust__numbers {
     border:  0;
@@ -151,15 +164,15 @@
     border-radius: 4px;
     background:    #262626;
     color:         #fff;
-    font-size:     var(--font-size-sm, .8125rem);
+    font-size:     var(--dms-adjust-font-size-sm);
     pointer-events: none;
 }
 .dms-adjust__tag:empty { display: none; }
 .dms-adjust__tag--right {
     left:       auto;
     right:      12px;
-    background: var(--be-accent, #262626);
-    color:      var(--be-on-accent, #fff);
+    background: var(--dms-adjust-accent);
+    color:      var(--dms-adjust-on-accent);
 }
 .dms-adjust__divider {
     position:   absolute;
@@ -200,7 +213,7 @@
     border-radius: 4px;
     background:    rgba(0, 0, 0, .7);
     color:         #fff;
-    font-size:     var(--font-size-sm, .8125rem);
+    font-size:     var(--dms-adjust-font-size-sm);
 }
 .dms-adjust__wait[hidden] { display: none; }
 .dms-adjust__zoomtabs { margin: .5rem 0; }
