@@ -15,6 +15,11 @@
  *
  *       'slot'  => $tileFolder->getId(),  // resolved by the controller, never taken from a request
  *
+ * A field of a content area (CONTENT-AREA-FOLDER-001) names the page and its slot; the picker finds
+ * the folder by them, the first file makes a missing one, `accept` tells the fields of one area apart:
+ *
+ *       'area'  => ['slug' => 'home', 'slot' => 'slider'],  // `slot` null: a content without a blueprint
+ *
  * It shows the thumbnail (`document/preview`, variant `s`, domain-gated) or an empty frame,
  * «Auswählen …» and «Entfernen», and carries the id in a hidden input. «Auswählen …» opens the
  * picker as an ADR-047 window (`data-window-open`, core.js); the choice answers with commands
@@ -39,10 +44,12 @@
  * @var string|null     $class    further classes on the field root
  * @var int|string|null $value    the current document id (null / '' = none)
  * @var string|null     $id       DOM id of the field root; generated when absent or invalid
- * @var string|null     $label    the label (default «Bild»)
+ * @var string|null     $label    the label (default «Bild», «Video» or «Dokument» by `accept`)
  * @var string|int|null $root     picker root: partition key / slug or folder id ('' = every readable partition)
  * @var int|null        $slot     id of the element's folder: the picker is bound to it
- * @var string|null     $accept   'image' (default) or '' (any kind)
+ * @var array{slug: string, slot: string|null}|null $area  the content area: before `slot` and `root`
+ * @var string|null     $locked   why nothing can be chosen yet: the sentence stands in place of «Auswählen …»
+ * @var string|null     $accept   'image' (default), 'video' or '' (any kind)
  * @var bool|null       $public   only documents delivered publicly may be chosen (default true)
  * @var bool|null       $required marks the label (the host's save enforces it)
  * @var string|null     $hint     a line under the field
@@ -57,10 +64,13 @@ $fieldId  = MediaField::target($id ?? '') ?: MediaField::newId();
 $accept   = MediaField::accept($accept ?? 'image') ?? 'image';
 $public   = (bool) ($public ?? true);
 $docId    = is_numeric($value ?? null) && (int) $value > 0 ? (int) $value : null;
-$label    = (string) ($label ?? ($accept === 'image' ? 'Bild' : 'Dokument'));
-$pickUrl  = MediaField::url($base . '/drive/pick', ['target' => $fieldId] + (($slot ?? null) !== null
-    ? ['slot' => (int) $slot, 'label' => $label, 'value' => $docId]
-    : ['root' => MediaField::root($root ?? ''), 'accept' => $accept]) + ['public' => $public]);
+$label    = (string) ($label ?? (['image' => 'Bild', 'video' => 'Video'][$accept] ?? 'Dokument'));
+$area     = is_array($area ?? null) ? $area : null;
+$pickUrl  = MediaField::url($base . ($area !== null ? '/drive/pick-area' : '/drive/pick'), ['target' => $fieldId] + match (true) {
+    $area !== null           => ['area' => (string) ($area['slug'] ?? ''), 'area_slot' => $area['slot'] ?? null, 'accept' => $accept, 'label' => $label, 'value' => $docId],
+    ($slot ?? null) !== null => ['slot' => (int) $slot, 'label' => $label, 'value' => $docId],
+    default                  => ['root' => MediaField::root($root ?? ''), 'accept' => $accept],
+} + ['public' => $public]);
 $inputAttr = (string) ($name ?? '') !== '' ? ' name="' . e((string) $name) . '"' : '';
 foreach ((array) ($inputAttrs ?? []) as $attr => $attrValue) {
     if (preg_match('/^[a-zA-Z][a-zA-Z0-9:_-]*$/', (string) $attr) === 1 && !in_array(strtolower((string) $attr), ['name', 'value', 'type'], true)) {
@@ -78,8 +88,14 @@ $rootClass = trim('be-form__field dms-media-field ' . (string) ($class ?? ''));
     <div class="dms-media-field__body" role="group" aria-labelledby="<?= e($fieldId) ?>-label">
         <?= $this->partial('partials/mediaFieldThumb', ['thumb' => MediaField::thumb($docId, $base)], MediaField::NS) ?>
         <div class="dms-media-field__actions">
+            <?php if (($locked = (string) ($locked ?? '')) !== ''): ?>
+            <small class="be-form__hint"><?= e($locked) ?></small>
+            <?php else: ?>
             <a class="be-btn be-btn--ghost be-btn--sm" href="<?= e($pickUrl) ?>" data-window-open="<?= e($pickUrl) ?>" data-media-field-pick>Auswählen …</a>
+            <?php endif; ?>
+            <?php if ($locked === '' || $docId !== null): ?>
             <button type="button" class="be-btn be-btn--quiet be-btn--sm" data-media-field-clear>Entfernen</button>
+            <?php endif; ?>
         </div>
     </div>
     <input type="hidden"<?= $inputAttr ?> value="<?= $docId !== null ? $docId : '' ?>" data-media-field-input>

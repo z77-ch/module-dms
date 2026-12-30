@@ -42,6 +42,19 @@ final class FolderRules
     }
 
     /**
+     * What a folder will say that does not exist yet: the types follow from its slug path alone, the
+     * profile of one without a list from the nearest folder above it.
+     *
+     * @param string       $ident     the partition's `key ?? slug`
+     * @param list<string> $slugPath  below the partition, the folder itself last
+     * @param int|null     $nearestId the deepest folder on the way that exists; null = not even the partition
+     */
+    public function ofMissing(string $ident, array $slugPath, ?int $nearestId): FolderRule
+    {
+        return $this->rule($ident, $slugPath, $nearestId === null ? null : $this->chainOf($nearestId, $this->index())[2]);
+    }
+
+    /**
      * Why a folder may not be renamed, moved or get another key, or null (owner 2026-12-29: a fixed
      * hierarchy is not torn apart): the path is the key to the types, so the change may not give another
      * list — or none, or a first one — to a folder that holds live documents, itself or one below it.
@@ -124,9 +137,13 @@ final class FolderRules
     private function resolve(?int $folderId, array $index): FolderRule
     {
         [$ident, $path, $assigned] = $this->chainOf($folderId, $index);
-        if ($ident === null) {
-            return new FolderRule(null, null, null);
-        }
+
+        return $ident === null ? new FolderRule(null, null, null) : $this->rule($ident, $path, $assigned);
+    }
+
+    /** @param list<string> $path */
+    private function rule(string $ident, array $path, ?string $assigned): FolderRule
+    {
         $this->lists ??= FolderTypeRegistry::fromConfig($this->images, $this->videos);
         $list = $this->lists->listFor($ident, $path);
 

@@ -1001,7 +1001,7 @@ trait DriveControllerTrait
      * ({@see DocumentService::recomputeImage()}). No pane refresh: the loop refreshes once at its end.
      *
      * Answers `success {id, name, status, reason, marks}` (`status` = the rebuild outcome, `name` =
-     * the file name the window's row shows, `marks` = the marks left), `busy {id, message}` when another computation held the lock too long (the loop
+     * the file name the window's row shows, `marks` = the marks left; `kept` = kept stock, nothing done), `busy {id, message}` when another computation held the lock too long (the loop
      * tries the document again), or an error.
      */
     #[Fetch, HttpMethod('POST')]
@@ -1991,8 +1991,8 @@ trait DriveControllerTrait
             ? $this->groupBase() . '/document/preview?id=' . $id . '&variant=' . $variant
             : null;
         // The image type the document's variants follow: only for a picture the type computes
-        // (a GIF, an SVG, «Original ausliefern» in such a folder have none).
-        $profile = $kind === DocumentKind::Image->value && !$doc->showOriginal() && \Z77\Module\Dms\Images\ImageTypeRenderer::isEligibleMime($doc->getMimeType())
+        // (a GIF, an SVG, «Original ausliefern» in such a folder have none, kept stock has other sizes).
+        $profile = !$doc->isKept() && $kind === DocumentKind::Image->value && !$doc->showOriginal() && \Z77\Module\Dms\Images\ImageTypeRenderer::isEligibleMime($doc->getMimeType())
             ? \Z77\Module\Dms\Services\SaveService::create()->folderRules()->of($doc->getFolderId())->imageProfileFor($doc)
             : null;
         $type    = $profile !== null && $profile->isImageType() ? $profile : null;

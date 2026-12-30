@@ -171,6 +171,43 @@ final class ModuleDrive
     }
 
     /**
+     * Get-or-create the folder at a SLUG path below the module's target, e.g. `folderAt('home', 'slider')`
+     * — for a module whose folders are found by their place (`folderTypesConfig`, the `/media` address)
+     * and not by the name the Drive shows. A missing folder gets the slug as its name. Unlike
+     * {@see folder()} nothing is derived: a slug that is taken is that folder, never `slider-2`.
+     * System path, ungated, like {@see folder()}.
+     *
+     * @throws \InvalidArgumentException a slug that is empty or no folder slug; nothing is created then
+     */
+    public function folderAt(string ...$slugs): Folder
+    {
+        foreach ($slugs as $slug) {
+            if (preg_match('/^[a-z0-9][a-z0-9-]*\z/', $slug) !== 1) { // all of them, before the first folder is made
+                throw new \InvalidArgumentException('ModuleDrive: a folder slug is a-z, 0-9 and -, not empty.');
+            }
+        }
+        $parent = $this->root;
+        foreach ($slugs as $slug) {
+            $parent = $this->childBySlug($parent, $slug) ?? $this->createChildAt($parent, $slug);
+        }
+
+        return $parent;
+    }
+
+    /** The folder at a slug path below the module's target, or null — find-only ({@see folderAt()}). */
+    public function findAt(string ...$slugs): ?Folder
+    {
+        $folder = $this->root;
+        foreach ($slugs as $slug) {
+            if (($folder = $this->childBySlug($folder, $slug)) === null) {
+                return null;
+            }
+        }
+
+        return $folder;
+    }
+
+    /**
      * Persist a module-generated file (e.g. an invoice PDF) inside the module's subtree.
      * The `SaveRequest.folderId` MUST point into the subtree — resolve it via
      * {@see root()} / {@see folder()}; anything outside (or missing) throws.
@@ -366,15 +403,41 @@ final class ModuleDrive
         return null;
     }
 
+    /** The child with this slug; of two (a race of two creates) the older one. */
+    private function childBySlug(Folder $parent, string $slug): ?Folder
+    {
+        $found = null;
+        foreach ($this->folders->findBy(['parent_id' => $parent->getId()]) as $child) {
+            if ($child->getSlug() === $slug && ($found === null || $child->getId() < $found->getId())) {
+                $found = $child;
+            }
+        }
+
+        return $found;
+    }
+
+    /** Create a child whose name is its slug; two clicks at once end in one folder. */
+    private function createChildAt(Folder $parent, string $slug): Folder
+    {
+        $folder = $this->createChild($parent, $slug, $slug);
+        $winner = $this->childBySlug($parent, $slug) ?? $folder;
+        if ($winner->getId() !== $folder->getId()) {
+            $this->em->remove($folder); // the other create was first; ours is empty and nobody has its id
+            $this->em->flush();
+        }
+
+        return $winner;
+    }
+
     /** Create a child folder (sibling-unique slug, same `-2`/`-3`… scheme as FolderService). */
-    private function createChild(Folder $parent, string $name): Folder
+    private function createChild(Folder $parent, string $name, ?string $slug = null): Folder
     {
         $folder = new Folder();
         $folder->setName($name);
         $folder->setParentId($parent->getId());
         $folder->setSystem(false); // a normal folder — only partitions carry the system lock
         $folder->setOwnerId(null); // module/system-owned (ADR-017 convention)
-        $folder->setSlug($this->uniqueSlug($parent, $name));
+        $folder->setSlug($slug ?? $this->uniqueSlug($parent, $name));
         $folder->setSortKey($this->nextSortKey($parent));
         $this->em->persist($folder);
         $this->em->flush();

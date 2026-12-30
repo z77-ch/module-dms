@@ -20,11 +20,16 @@ use Z77\Module\Dms\Entities\Document;
  *  - «Fassungen fehlen» — a configured size of the type has no row (the computation failed, was
  *    busy, or waits for the person's adjustment).
  *
+ * Beside them one that is stored: «Alter Stand» — kept stock ({@see Document::isKept()}): the picture
+ * has the sizes it was taken over with, whatever the folder says. It stands alone; the others compare
+ * with a type this picture was never computed for.
+ *
  * A document without an `image` record carries a mark only when it is an eligible picture in an
  * folder that gives it an image type it does not record yet (a recompute after a move did not run).
  */
 final class ImageMarks
 {
+    public const KEPT         = 'kept';
     public const AUTO_CROP    = 'auto-crop';
     public const COLOUR       = 'colour';
     public const SMALLER      = 'smaller';
@@ -33,6 +38,7 @@ final class ImageMarks
 
     /** The German texts of the Drive (literals, as the Drive's other texts). */
     public const LABELS = [
+        self::KEPT         => 'Alter Stand',
         self::AUTO_CROP    => 'Ausschnitt automatisch',
         self::COLOUR       => 'Farben nicht umgerechnet',
         self::SMALLER      => 'Kleiner als Bildtyp',
@@ -49,6 +55,9 @@ final class ImageMarks
     {
         if ($doc->getKind() !== DocumentKind::Image->value || $doc->isDeleted()) {
             return [];
+        }
+        if ($doc->isKept()) {
+            return self::labels([self::KEPT]);
         }
         $image  = $doc->getImage();
         $isType = $effective?->isImageType() ?? false;

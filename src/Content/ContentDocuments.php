@@ -2,8 +2,6 @@
 
 namespace Z77\Module\Dms\Content;
 
-use Z77\Core\Config\AuthRole;
-use Z77\Module\Dms\Services\DocumentService;
 use Z77\Module\Dms\Ui\MediaField;
 use Z77\Shared\Content\DocumentReferences;
 
@@ -11,47 +9,49 @@ use Z77\Shared\Content\DocumentReferences;
  * The DMS behind the content editor's `document` fields (media-picker bauplan P2b), declared in
  * `dmsConfig['contentDocuments']` and folded in by `ContentExtensions::assemble()`.
  *
- *   - {@see refusal()}: the server's check of a CHANGED document id on save — it must name a
+ *   - {@see refusal()}: the server's check of a document id that is new in its area on save — it must
+ *     lie in the folder of that area ({@see ContentAreas}, CONTENT-AREA-FOLDER-001) and name a
  *     live document the session may read, of the field's `accept` kind, and (unless the
  *     descriptor says `public => false`) one `/media` delivers openly: a content page is
  *     public, a protected image would silently show nothing there. The picker's rule
  *     ({@see MediaField::refusal()}), asked again — the picker is the convenience, this is the gate.
  *   - {@see pickerRoot()}: the partition of content images — the module key {@see MODULE_KEY}
- *     through `DocumentService::forModule()`, so a project points it at another partition
+ *     through {@see ContentAreas::partition()}, so a project points it at another partition
  *     with the ONE existing mechanism, `dmsConfig['moduleFolders']` (`'content' => 'web'`).
- *     A partition this call CREATES is made public ({@see \Z77\Module\Dms\Services\ModuleDrive::ensurePublic()});
- *     an existing one stays as people have set it — never switched implicitly (bauplan
- *     decision 4).
+ *     A partition this call CREATES is set up there; an existing one stays as people have set
+ *     it — never switched implicitly (bauplan decision 4).
  */
 final class ContentDocuments implements DocumentReferences
 {
     /** The module key of content images in the DMS (a code constant, S2) — remappable via `moduleFolders`. */
     public const MODULE_KEY = 'content';
 
-    /** The Drive's name of the partition when it is created here. */
-    private const PARTITION_NAME = 'Inhalte';
-
     private ?string $root = null;
+
+    private ?ContentAreas $areas = null;
 
     public function refusal(int $id, array $field): ?string
     {
-        return MediaField::refusal($id, $field);
+        $area = $field['area'] ?? null;
+        if (!is_array($area)) {
+            return MediaField::refusal($id, $field);
+        }
+        try {
+            // Find-only: a save makes no folder. Where nobody has stored anything nothing can lie (0).
+            $folder = ($this->areas ??= ContentAreas::create())->find((string) ($area['slug'] ?? ''), $area['slot'] ?? null);
+        } catch (AreaRefused $e) {
+            return 'Nr. ' . $id . ' kann hier nicht stehen. ' . $e->getMessage();
+        }
+
+        // Whether a document follows the folder's list is `MediaField::typeRefusal()`'s to say, for the
+        // picker's choice and for this save alike.
+        return MediaField::refusal($id, ['slot' => (int) $folder?->getId()] + $field);
     }
 
     public function pickerRoot(): string
     {
         if ($this->root === null) {
-            $drive = DocumentService::create()->forModule(self::MODULE_KEY, self::PARTITION_NAME);
-            if ($drive->created()) {
-                $drive->ensurePublic();
-                // Who works on content images (owner decision 2026-11-11): editors choose and
-                // upload, an admin also renames and deletes. Role ACEs match by exact name, so
-                // each role is granted on its own. Set up once, like the public mode — a
-                // person's later change in the Drive stays.
-                $drive->grantRole(AuthRole::EDITOR, 'write');
-                $drive->grantRole(AuthRole::ADMIN, 'manage');
-            }
-            $this->root = (string) $drive->root()->getId();
+            $this->root = (string) ContentAreas::create()->partition()->root()->getId();
         }
 
         return $this->root;

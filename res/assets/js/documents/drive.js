@@ -439,6 +439,7 @@
         changed:      'neu gerechnet',
         unchanged:    'war schon aktuell',
         skipped:      'übersprungen',
+        kept:         'alter Stand, bleibt',
         collision:    'Name schon vergeben',
         'no-original': 'Original fehlt',
         'not-image':  'kein Bild'

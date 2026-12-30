@@ -135,7 +135,12 @@ return [
 
     // Health check `dms.imaging` (DMS-IMAGE-OUT-001, image-tool bauplan §12): open only while an
     // image type is configured — no colour-converting engine, or max_execution_time below 300 s.
-    'projectChecks' => [\Z77\Module\Dms\ProjectHealth\ImagingCheck::class],
+    // Health check `dms.content-areas` (CONTENT-AREA-FOLDER-001): a content slot with a media field whose
+    // page slug or slot key cannot name a folder.
+    'projectChecks' => [
+        \Z77\Module\Dms\ProjectHealth\ImagingCheck::class,
+        \Z77\Module\Dms\ProjectHealth\ContentAreasCheck::class,
+    ],
 
     // A host page uses the ZIP through its own controller (`Ui\ZipBundleTrait`). Each of these
     // is opt-in, null = as without; FQCN of an invokable with no constructor argument, the style

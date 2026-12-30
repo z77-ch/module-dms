@@ -11,13 +11,15 @@ use Z77\Module\Dms\Entities\Document;
  *  - «Typ passt nicht zum Ordner» — the document's type is not in its folder's list: the video was moved
  *    into a folder without a list or restored into a changed one, or the config changed (a rename or
  *    move of the folder cannot do it). The files stay as they are, there is no type to compare the
- *    other marks with;
+ *    other marks with. One that a project's script took over ({@see Document::isKept()}) says
+ *    «Alter Stand» instead: it lies there on purpose;
  *  - «Grösse Mobile fehlt» — sizes of the type without a file (a missing one falls back at delivery);
  *  - «Kleiner als Videotyp» — a stored file no longer passes the check of its size (the config grew);
  *  - «Poster fehlt» — a stored file of a configured size without a poster.
  */
 final class VideoMarks
 {
+    public const KEPT         = 'kept';
     public const TYPE_CHANGED = 'type-changed';
     public const MISSING      = 'missing';
     public const SMALLER      = 'smaller';
@@ -35,7 +37,7 @@ final class VideoMarks
             return [];
         }
         if ($type === null) {
-            return [self::TYPE_CHANGED => 'Typ passt nicht zum Ordner'];
+            return $doc->isKept() ? [self::KEPT => 'Alter Stand'] : [self::TYPE_CHANGED => 'Typ passt nicht zum Ordner'];
         }
 
         $missing = [];

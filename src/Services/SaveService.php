@@ -485,6 +485,7 @@ final class SaveService
             [$variants, $w, $h] = $this->posterVariants($id, $kind, $req, $profile, $showOriginal);
         }
 
+        $this->endKept($doc, $profile, $typed !== null);
         $doc->setMimeType($req->mimeType);
         $doc->setKind($kind->value);
         $doc->setSizeBytes($file->size);
@@ -657,6 +658,7 @@ final class SaveService
             $doc->setHeight($h);
         }
 
+        $this->endKept($doc, $profile, $typed !== null);
         $doc->setMimeType($req->mimeType);
         $doc->setKind($kind->value);
         $doc->setSizeBytes(strlen($bytes));
@@ -702,6 +704,7 @@ final class SaveService
     public const REBUILD_SKIPPED     = 'skipped';     // GD could not decode it or it does not fit the memory limit
     public const REBUILD_UNCHANGED   = 'unchanged';   // the stored variants are already what the rules produce
     public const REBUILD_CHANGED     = 'changed';     // at least one variant differs, is new or is no longer produced
+    public const REBUILD_KEPT        = 'kept';        // kept stock ({@see Document::isKept()}) — left untouched, also by `$reencode`
     public const REBUILD_COLLISION   = 'collision';   // image type: another picture of the folder has the same slug — left untouched (§9, Q8)
 
     /**
@@ -732,6 +735,10 @@ final class SaveService
      * comparison and loses its `image` record (stage 5: a stale record let the original into the
      * srcset). The computation and the writes run under the installation's lock.
      *
+     * **Kept stock** ({@see Document::isKept()}) is left as it is, whatever the caller asks
+     * ({@see REBUILD_KEPT}): every recomputation passes here, so this is the one gate. The person's
+     * choice takes the mark off first ({@see DocumentService::computeKept()}).
+     *
      * `$beforeWrite` is called once, before the first byte changes and only when something
      * does: the caller drops the static copies there, which afterwards could no longer be
      * derived from the old variant names ({@see DocumentService::invalidateMaterialized}).
@@ -756,6 +763,9 @@ final class SaveService
         $kind = DocumentKind::tryFrom($doc->getKind());
         if ($kind === null || !$kind->hasImageVariants()) {
             return $result(self::REBUILD_NOT_IMAGE);
+        }
+        if ($doc->isKept()) {
+            return $result(self::REBUILD_KEPT, [], 'taken over as it is: computed when a person chooses or adjusts it');
         }
         $rule = $this->folderRules()->of($doc->getFolderId());
         if ($rule->list !== null && $rule->list->imageTypes === []) {
@@ -1306,6 +1316,7 @@ final class SaveService
             $hasPoster = array_filter(array_keys($metas), static fn ($name): bool => str_starts_with((string) $name, VideoSet::POSTER_PREFIX)) !== [];
             $doc->setVariants($metas);
             $doc->setProfile($type->name);
+            $doc->setKept(null);
             $doc->setVideo([
                 'leading'  => $leading,
                 'names'    => $names,
@@ -1491,6 +1502,7 @@ final class SaveService
                 $this->blob->put($id, $name, $pv->ext, $pv->bytes);
                 $metas[$name] = $pv->toMeta();
             }
+            $doc->setKept(null);
             $doc->setVariants($metas);
             $doc->setImage([
                 'crop'          => $crop,
@@ -1788,6 +1800,22 @@ final class SaveService
             ['format' => $choice->format, 'quality' => $choice->quality, 'sharpen' => $choice->sharpen],
             static fn ($v): bool => $v !== null,
         );
+    }
+
+    /**
+     * The file of a kept document was replaced: its variants are the folder's now, so nothing stays of the
+     * type it came with ($typed: the new record is written already).
+     */
+    private function endKept(Document $doc, ?ImageProfile $profile, bool $typed): void
+    {
+        if (!$doc->isKept()) {
+            return;
+        }
+        $doc->setKept(null);
+        if (!$typed) {
+            $doc->setImage([]);
+            $doc->setProfile($profile?->name);
+        }
     }
 
     /** A replaced picture no longer computed as the type of its folder keeps no record of it. */

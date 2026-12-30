@@ -10,9 +10,11 @@ use Z77\Core\Libraries\Cache\DataCache;
 use Z77\Module\Dms\Blob\BlobStorage;
 use Z77\Module\Dms\Blob\LocalBlobStorage;
 use Z77\Persistence\Resolver\UnifiedEntityManager;
+use Z77\Module\Dms\Content\ContentAreas;
 use Z77\Module\Dms\Images\DocumentKind;
 use Z77\Module\Dms\Images\GdImageProcessor;
 use Z77\Module\Dms\Images\ImageMarks;
+use Z77\Module\Dms\Images\ImageProfile;
 use Z77\Module\Dms\Images\Metadata\ExifOrientation;
 use Z77\Module\Dms\Images\Metadata\ImageMetadataStripper;
 use Z77\Module\Dms\Images\Metadata\StripOutcome;
@@ -101,6 +103,8 @@ final class DocumentService
         private AccessControlEntryRepository $aces,
         private Authz $authz,
         private DataCache $cache,
+        /** Who else claims a folder's name and place: `(Folder): ?string`, the reason or null ({@see assertFolderMayChange()}). */
+        private ?\Closure $folderClaim = null,
     ) {}
 
     public static function create(): self
@@ -116,6 +120,7 @@ final class DocumentService
             $uem->getRepository(AccessControlEntry::class),
             Authz::create(),
             DI::getCacheManager()->data(),
+            static fn (Folder $folder): ?string => ContentAreas::create()->claims($folder),
         );
         // The grants modules declare on their partitions (`dmsPartitionGrants`), applied once
         // per installation — on the first DMS use after a deploy, so an existing installation
@@ -1535,7 +1540,8 @@ final class DocumentService
      * document carries the mark «Typ passt nicht zum Ordner».
      *
      * A folder with a list takes only what the list takes ({@see SaveService::moveRefusal()}). A display
-     * video keeps its files and its type wherever it goes: nothing can be recomputed.
+     * video keeps its files and its type wherever it goes: nothing can be recomputed. Kept stock
+     * ({@see Document::isKept()}) goes as it is and stays kept.
      *
      * @throws NotFoundException on an unknown document or target folder
      * @throws \RuntimeException when a non-admin would take it out of a sealed area, or the target
@@ -1570,21 +1576,7 @@ final class DocumentService
             throw new \RuntimeException($refusal);
         }
 
-        $this->invalidateMaterialized($doc); // at the OLD path — before the folder changes
-        if ($from !== $folderId) {
-            // The slug rule of an upload into the target (owner 2026-12-28, §15 Q8 addendum):
-            // `foto` → `foto-2` when the name is taken there — regardless of the extension in
-            // a folder with a list. The address changes with the move anyway.
-            $doc->setSlug($this->freeSlugIn($doc, $folderId));
-        }
-        $doc->setFolderId($folderId);
-        $doc->setSortKey($this->documents->nextSortKey($folderId)); // manual order: append at the end of the target
-        $doc->setUpdatedAt(gmdate('c'));
-        $this->em->persist($doc);
-        $this->em->flush();
-        if ($from !== $folderId) { // into its own folder it only goes to the end of the list
-            ActivityLog::document(ActivityEvent::DOCUMENT_MOVED, $id, $folderId, $from);
-        }
+        $this->relocate($doc, $folderId, $this->saveService->folderRules()->of($folderId)->slugIgnoresExt());
         if ($recompute && $this->needsImageRecompute($doc)) {
             // One document moved into (or out of) an image type: recomputed AT ONCE, in this
             // request (§15 Q3). Whatever fails stays marked «Typ passt nicht zum Ordner» and is
@@ -1595,6 +1587,54 @@ final class DocumentService
                 error_log("[dms] document {$id} moved, its image variants not recomputed: " . $e->getMessage());
             }
         }
+    }
+
+    /** The move itself: static copies, slug, folder, order, activity. No right is asked, nothing recomputed. */
+    private function relocate(Document $doc, int $folderId, bool $slugIgnoresExt): void
+    {
+        $from = $doc->getFolderId();
+        $this->invalidateMaterialized($doc); // at the OLD path — before the folder changes
+        if ($from !== $folderId) {
+            // The slug rule of an upload into the target (owner 2026-12-28, §15 Q8 addendum):
+            // `foto` → `foto-2` when the name is taken there — regardless of the extension in
+            // a folder with a list. The address changes with the move anyway.
+            $doc->setSlug($this->freeSlugIn($doc, $folderId, $slugIgnoresExt));
+        }
+        $doc->setFolderId($folderId);
+        $doc->setSortKey($this->documents->nextSortKey($folderId)); // manual order: append at the end of the target
+        $doc->setUpdatedAt(gmdate('c'));
+        $this->em->persist($doc);
+        $this->em->flush();
+        if ($from !== $folderId) { // into its own folder it only goes to the end of the list
+            ActivityLog::document(ActivityEvent::DOCUMENT_MOVED, (int) $doc->getId(), $folderId, $from);
+        }
+    }
+
+    /**
+     * Take a stored document over into a folder AS IT IS: moved, nothing recomputed, marked as kept stock
+     * ({@see Document::isKept()}). The trusted system path of {@see ContentAreas::adopt()}, which judges
+     * document and target: no person's right is asked, and the folder's list of types refuses nothing.
+     * One that lies there already is not moved; it is marked only when it does not follow the folder, so
+     * a picture a person has chosen since is never marked again. Nothing to do = nothing written.
+     *
+     * The slug is free regardless of the extension in every folder: a kept picture may carry the sizes
+     * of a type, and two of them would share the address `foto.t1100.webp`.
+     */
+    public function keepIn(Document $doc, int $folderId): void
+    {
+        $there = $doc->getFolderId() === $folderId;
+        if ($there && ($doc->isKept() || !$this->needsImageRecompute($doc))) {
+            return;
+        }
+        $doc->setKept(gmdate('c')); // before the move: one write, the document is never there unmarked
+        if (!$there) {
+            $this->relocate($doc, $folderId, true);
+
+            return;
+        }
+        $doc->setUpdatedAt(gmdate('c'));
+        $this->em->persist($doc);
+        $this->em->flush();
     }
 
     /**
@@ -1644,13 +1684,12 @@ final class DocumentService
     /**
      * The slug a document gets when it moves into a folder: its own when that is free there, else
      * the next free `<slug>-<n>` — among every live document of the folder where the extension does not
-     * count ({@see \Z77\Module\Dms\Types\FolderRule::slugIgnoresExt()}), among those of its extension
-     * elsewhere (as {@see SaveService} at upload).
+     * count ($anyExt, {@see \Z77\Module\Dms\Types\FolderRule::slugIgnoresExt()}), among those of its
+     * extension elsewhere (as {@see SaveService} at upload).
      */
-    private function freeSlugIn(Document $doc, int $folderId): string
+    private function freeSlugIn(Document $doc, int $folderId, bool $anyExt): string
     {
-        $anyExt = $this->saveService->folderRules()->of($folderId)->slugIgnoresExt();
-        $taken  = [];
+        $taken = [];
         foreach ($this->listByFolder($folderId) as $sibling) {
             if ($sibling->getId() !== $doc->getId() && ($anyExt || $sibling->getExt() === $doc->getExt())) {
                 $taken[$sibling->getSlug()] = true;
@@ -1718,6 +1757,82 @@ final class DocumentService
     }
 
     /**
+     * The type a person's choice computes a kept picture to: the one its folder's list gives its shape.
+     * Null = there is nothing to compute: not kept, a folder without a list, or a list that takes no such file.
+     */
+    public function keptType(Document $doc): ?ImageProfile
+    {
+        $rule = $doc->isKept() ? $this->folderRuleOf($doc) : null;
+
+        return $rule?->list !== null ? $rule->imageProfileFor($doc) : null;
+    }
+
+    /**
+     * A person chose a kept picture in the picker of its folder (owner 2026-12-30: «erst bei auswahl mit
+     * dem picker soll die neue berechnung durchgeführt werden»): computed as the type of the folder, like
+     * an upload there, and the mark goes. `write` on the folder is enough — the folder belongs to one
+     * element of the website and a team works on it; the picture itself belongs to nobody. Everywhere
+     * else a change of the variants takes `manage` ({@see recomputeImage()}, {@see ImageAdjustService}).
+     * One that is not kept (any more: two clicks at once) is handed back as it is.
+     *
+     * @param int $folderId the folder the picker is bound to; the document must lie in it
+     * @throws NotFoundException  no such document in the folder, or no `write` on it
+     * @throws ImageAdjustRefused the picture cannot be computed as a type of the folder; it stays kept
+     * @throws \Z77\Module\Dms\Images\ComputationBusy another computation held the lock too long
+     * @throws \RuntimeException  the computation failed; it stays kept
+     */
+    public function computeKept(int $id, int $folderId): Document
+    {
+        $this->authz->require('folder', $folderId, 'write');
+
+        return $this->saveService->underImageLock(function () use ($id, $folderId): Document {
+            $doc = $this->documents->find($id); // read under the lock: another click may have been first
+            if (!$doc instanceof Document || $doc->isDeleted() || $doc->getFolderId() !== $folderId) {
+                throw new NotFoundException('Document not found.');
+            }
+            if (!$doc->isKept()) {
+                return $doc;
+            }
+            unset($this->folderRules[$folderId]);
+            $list = $this->folderRuleOf($doc)->list;
+            if ($list === null) {
+                return $doc;
+            }
+            if (($refusal = $this->saveService->moveRefusal($doc, $folderId)) !== null) {
+                throw new ImageAdjustRefused($refusal); // a GIF, an animated picture, a list of films
+            }
+
+            // «Originalbild unverändert ausliefern» does not exist in a folder with types: an upload ignores it.
+            $before = [$doc->getKept(), $doc->showOriginal()];
+            $doc->setKept(null);
+            $doc->setShowOriginal(false);
+            $status = null;
+            try {
+                $status = $this->recomputeDocument($doc)['status'];
+            } finally {
+                if (!in_array($status, [SaveService::REBUILD_CHANGED, SaveService::REBUILD_UNCHANGED], true)) {
+                    $doc->setKept($before[0]);
+                    $doc->setShowOriginal($before[1]);
+                }
+            }
+            if ($doc->isKept()) {
+                throw new ImageAdjustRefused(match ($status) {
+                    SaveService::REBUILD_COLLISION   => 'Ein anderes Bild in diesem Ordner hat dieselbe Adresse. Bitte eines der beiden umbenennen.',
+                    SaveService::REBUILD_NO_ORIGINAL => 'Das Original dieses Bildes fehlt.',
+                    default                          => 'Dieses Bild lässt sich nicht als Bildtyp dieses Ordners rechnen: Es ist zu gross, oder es hat Transparenz und der Typ ist JPG.',
+                });
+            }
+            if ($status === SaveService::REBUILD_UNCHANGED) { // the sizes were right already: only the mark goes
+                $doc->setUpdatedAt(gmdate('c'));
+                $this->em->persist($doc);
+                $this->em->flush();
+            }
+
+            return $doc;
+        });
+    }
+
+    /**
      * The marks of an image-type document for the Drive ({@see ImageMarks}), derived against the
      * type its folder gives it now. The folder is resolved once per instance — a list of many
      * rows asks per row.
@@ -1751,7 +1866,8 @@ final class DocumentService
 
     /**
      * Whether a folder may be renamed, moved or (a partition) get another key: no folder of its subtree
-     * that holds documents gets another list of types by it ({@see \Z77\Module\Dms\Types\FolderRules::changeRefusal()}).
+     * that holds documents gets another list of types by it ({@see \Z77\Module\Dms\Types\FolderRules::changeRefusal()}),
+     * and it is not the folder of a content area, empty or not ({@see ContentAreas::claims()}).
      * Asked by {@see FolderService::rename()}, {@see FolderService::move()} and {@see FolderService::setKey()}.
      *
      * @param Folder $changed the folder as it would be afterwards
@@ -1759,6 +1875,12 @@ final class DocumentService
      */
     public function assertFolderMayChange(Folder $changed): void
     {
+        $stored = $this->folderClaim !== null ? $this->folders->find((int) $changed->getId()) : null;
+        if ($stored instanceof Folder
+            && [$stored->getName(), $stored->getSlug(), $stored->getParentId()] !== [$changed->getName(), $changed->getSlug(), $changed->getParentId()]
+            && ($claim = ($this->folderClaim)($stored)) !== null) {
+            throw new FolderChangeRefused($claim);
+        }
         if (($refusal = $this->saveService->folderRules()->changeRefusal($changed)) !== null) {
             throw new FolderChangeRefused($refusal);
         }
@@ -1768,7 +1890,7 @@ final class DocumentService
      * Whether «Neu rechnen» applies to a document (stage 5): its variants no longer follow its
      * folder ({@see needsImageRecompute()}, «Typ passt nicht zum Ordner») or sizes of its type
      * are missing («Fassungen fehlen»), and the person may `manage` it. The Drive's progress loop
-     * and its waiting bar are built from this.
+     * and its waiting bar are built from this. Kept stock never waits.
      */
     public function waitsForImages(Document $doc): bool
     {
@@ -1804,10 +1926,11 @@ final class DocumentService
      * is not the one the folder gives it, where either side is an image type (a move between two
      * legacy profiles keeps its variants, as before). Never where the list takes no picture at all:
      * one that lies there anyway keeps its sizes instead of being recomputed to the Drive's ladder.
+     * Never kept stock ({@see Document::isKept()}).
      */
     private function needsImageRecompute(Document $doc): bool
     {
-        if ($doc->getKind() !== DocumentKind::Image->value) {
+        if ($doc->getKind() !== DocumentKind::Image->value || $doc->isKept()) {
             return false;
         }
         $rule    = $this->saveService->folderRules()->of($doc->getFolderId());

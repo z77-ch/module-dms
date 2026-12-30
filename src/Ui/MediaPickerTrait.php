@@ -17,9 +17,11 @@ use Z77\Core\DI,
     Z77\Shared\Listing\Parsers,
     Z77\Shared\Upload\ImageHint,
     Z77\Shared\Upload\UploadPolicy,
+    Z77\Module\Dms\Content\AreaPlace,
     Z77\Module\Dms\Entities\Document,
     Z77\Module\Dms\Entities\Folder,
     Z77\Module\Dms\Services\Authz,
+    Z77\Module\Dms\Services\ImageAdjustService,
     Z77\Module\Dms\Services\UploadService,
     Z77\Module\Dms\Types\FolderTypeList
 ;
@@ -34,7 +36,7 @@ use Z77\Core\DI,
  *   - GET  `pick` — the window (fetched; mask `dms-pick`, entity `media-field:<target>`), else a
  *          page: the folder tree below `root`, the shown folder's grid (`accept`), the upload
  *          into the shown folder. Parameters: `target` (the field's DOM id), `root` (a folder id
- *          or a partition key / slug — FIND-only), `accept` (`image` | ''), `public` (1 = only
+ *          or a partition key / slug — FIND-only), `accept` (`image` | `video` | ''), `public` (1 = only
  *          documents delivered openly may be chosen), `folder` (the shown folder), `f_name` (a
  *          part of the file name — the SHOWN folder only) and `page` (owner 2026-12-20);
  *   - POST `pick` `doc=<id>` — the choice, judged again (readable, `accept`, inside `root`,
@@ -54,9 +56,10 @@ use Z77\Core\DI,
  * «Übernehmen» reloads this grid, and the last one closes only the dialog, so the person chooses
  * the picture here. «Originalbild unverändert ausliefern» is not offered in the picker at all.
  *
- * With `slot` (a folder id the host names) the window is another one, bound to that folder and its
- * list of types: {@see MediaSlotTrait}. `root`, `accept` and `folder` are then not read. Without it
- * everything here is as described above. Films for its folder: {@see MediaVideoTrait}.
+ * With `slot` (a folder id the host names) or `area` / `area_slot` (page and slot of a content area, which
+ * the server turns into its folder on every request) the window is another one, bound to that folder and
+ * its list of types: {@see MediaSlotTrait}. `root` and `folder` are then not read, `accept` narrows the
+ * folder. Without it everything here is as described above. Films for its folder: {@see MediaVideoTrait}.
  *
  * Every read is gated in the domain as everywhere in the Drive (RF-4a): a folder or document the
  * session may not `read` is not listed, and a crafted id gets «nicht gefunden». The `root` is
@@ -142,17 +145,16 @@ trait MediaPickerTrait
             return $refuse('Unbekannte Auswahl (accept).');
         }
         $rootId   = $this->pickRootId($state['root']);
-        $folderId = (int) $request->getPostParameter('folder_id');
         if ($state['slot'] !== null) {
-            $slot = $this->pickSlotFolder($state);
-            if (is_string($slot)) {
-                return $refuse($slot);
+            $folder = $this->pickSlotFolder($state); // the slot is the target, whatever else the request names
+            if (is_string($folder)) {
+                return $refuse($folder);
             }
-            $folderId = (int) $slot->getId(); // the slot is the target, whatever else the request names
-        }
-        $folder   = $folderId > 0 ? $this->readableFolder($folderId) : null;
-        if ($rootId === false || $folder === null || !$this->pickWithin($folderId, $rootId)) {
-            return $refuse('Zielordner nicht gefunden.');
+        } else {
+            $folder = $this->readableFolder((int) $request->getPostParameter('folder_id'));
+            if ($rootId === false || $folder === null || !$this->pickWithin((int) $folder->getId(), $rootId)) {
+                return $refuse('Zielordner nicht gefunden.');
+            }
         }
         $why = $this->pickUploadRefusal($folder, $state['public']);
         if ($why !== null) {
@@ -162,6 +164,11 @@ trait MediaPickerTrait
         if ($message !== null) {
             return $refuse($message);
         }
+        $folder = $this->pickMakeFolder($state, $folder);
+        if (is_string($folder)) {
+            return $refuse($folder);
+        }
+        $folderId = (int) $folder->getId();
 
         // «Bilder einzeln anpassen»: as in the Drive — the save path decides whether it applies.
         $adjustEach = (bool) $request->getPostParameter('adjust_each');
@@ -216,12 +223,22 @@ trait MediaPickerTrait
             return $this->pickRefuse($fetch, 'Dieses Dokument gibt es hier nicht (mehr). Bitte neu wählen.', $back);
         }
         if ($state['slot'] !== null) {
-            $why = is_string($slot = $this->pickSlotFolder($state)) ? $slot : MediaField::refusal($id, ['slot' => $state['slot'], 'public' => $state['public']]);
+            $why = is_string($slot = $this->pickSlotFolder($state)) ? $slot : MediaField::refusal($id, ['slot' => $state['slot'], 'accept' => $state['accept'], 'public' => $state['public']]);
             if ($why !== null) {
                 return $this->pickRefuse($fetch, $why, $back);
             }
         } elseif ($state['public'] && ($why = MediaField::publicRefusal($doc, $this->docService())) !== null) {
             return $this->pickRefuse($fetch, $why . '. Hier sind nur öffentlich ausgelieferte Dokumente wählbar.', $back);
+        }
+        if ($state['slot'] !== null && $doc->isKept()) {
+            $doc = $this->pickKept($doc, $state['slot']);
+            if (is_string($doc)) {
+                return $this->pickRefuse($fetch, $doc, $back);
+            }
+            // Computed just now: «Bild anpassen» first, as for a copy; its «Übernehmen» sends this choice again.
+            if (!$doc->isKept() && $fetch && $state['target'] !== '' && ImageAdjustService::create()->offers($doc)) {
+                return $this->pickAdjustFirst($doc, $state['target'], true);
+            }
         }
         if (!$fetch) {
             // Without the script the form behind cannot be filled from here: the number is shown.
@@ -316,7 +333,7 @@ trait MediaPickerTrait
             'rootDomId'    => $this->pickDomId($state['target']),
             'formId'       => $this->pickFormId($state['target']),
             'window'       => $window,
-            'title'        => $state['accept'] === 'image' ? 'Bild auswählen' : 'Dokument auswählen',
+            'title'        => (['image' => 'Bild', 'video' => 'Video'][$state['accept']] ?? 'Dokument') . ' auswählen',
             'nodes'        => $this->folderNodes($folders, $readable, $rootId, $selected, [], $activePath),
             'folder'       => $folder !== null ? [
                 'id'   => (int) $folder->getId(),
@@ -350,15 +367,15 @@ trait MediaPickerTrait
     /**
      * What {@see _pickGrid.tpl.php} renders: the search, the page of the SHOWN folder (its
      * sub-folders have their own place in the tree) and the pager. With `$fresh` — the answer of an
-     * upload — no search and the page that holds that document.
+     * upload — no search and the page that holds that document. A content area without a folder yet is empty.
      *
      * @param array{target: string, root: string, accept: string, public: bool} $state
      * @param array<string, string> $keep
      * @return array<string, mixed>
      */
-    private function pickGrid(array $state, Folder $folder, array $keep, ?ListState $list, ?int $fresh = null): array
+    private function pickGrid(array $state, Folder|AreaPlace $folder, array $keep, ?ListState $list, ?int $fresh = null): array
     {
-        $docs = $this->pickDocuments($folder, $state['accept']);
+        $docs = $folder instanceof AreaPlace ? [] : $this->pickDocuments($folder, $state['accept']);
         $all  = count($docs);
         if ($list === null) {
             $at   = array_search($fresh, array_map(static fn(Document $d): int => (int) $d->getId(), $docs), true);
@@ -369,12 +386,13 @@ trait MediaPickerTrait
             $docs = array_values(array_filter($docs, static fn(Document $d): bool => str_contains(mb_strtolower($d->getDisplayName()), $name)));
         }
         $paging = $list->paging(count($docs));
-        $keep   = $keep + ['folder' => (string) $folder->getId()];
+        $types  = $state['slot'] !== null ? $this->pickSlotRule($folder)->list : null;
+        $keep   = $state['area'] !== null ? $keep : $keep + ['folder' => (string) $folder->getId()];
 
         $page = array_slice($docs, $paging->offset(), $paging->pageSize);
 
         return [
-            'items'   => $this->pickItems($page, $state['public'], $state['slot'] !== null ? $this->pickSlotList($folder) : null),
+            'items'   => $this->pickItems($page, $state['public'], $state['slot'] !== null, $types),
             'list'    => $list,
             'paging'  => $paging,
             'all'     => $all,
@@ -388,6 +406,7 @@ trait MediaPickerTrait
             'accept'  => $state['accept'],
             'fresh'   => $fresh,
             'slot'    => $state['slot'] !== null,
+            'typed'   => $types !== null,
             'current' => $state['value'],
         ];
     }
@@ -411,27 +430,31 @@ trait MediaPickerTrait
 
     /**
      * The tiles of one page; with `public` the documents not delivered openly are disabled with
-     * the reason. `$list`: the picker of a slot — a document without a type of the list is disabled too.
+     * the reason. `$slot`: the picker of one folder; has it a `$list`, a document without one of its types is
+     * disabled too, and a kept picture ({@see Document::isKept()}) says in `note` that the click computes it.
      *
      * @param list<Document> $page
      * @return list<array<string, mixed>>
      */
-    private function pickItems(array $page, bool $public, ?FolderTypeList $list = null): array
+    private function pickItems(array $page, bool $public, bool $slot = false, ?FolderTypeList $list = null): array
     {
         $docs  = $this->docService();
         $base  = $this->groupBase();
         $items = [];
         foreach ($page as $doc) {
-            $reason  = $list !== null ? MediaField::typeRefusal($doc, $list) : null;
+            $reason  = MediaField::typeRefusal($doc, $list);
             $reason ??= $public ? MediaField::publicRefusal($doc, $docs) : null;
+            $kept     = $list !== null && $doc->isKept() && MediaField::accepts('image', $doc->getKind());
+            $reason ??= $kept ? $this->pickKeptRefusal($doc) : null;
             $items[] = [
                 'id'        => (int) $doc->getId(),
                 'name'      => $doc->getDisplayName(),
                 'ext'       => strtoupper($doc->getExt()),
                 'thumbUrl'  => MediaField::thumbUrl($doc, $base),
-                'dims'      => ($doc->getWidth() && $doc->getHeight()) ? $doc->getWidth() . ($list !== null ? ' × ' : '×') . $doc->getHeight() : null,
+                'dims'      => ($doc->getWidth() && $doc->getHeight()) ? $doc->getWidth() . ($slot ? ' × ' : '×') . $doc->getHeight() : null,
                 'choosable' => $reason === null,
                 'reason'    => $reason,
+                'note'      => $kept && $reason === null ? 'Alter Stand: wird beim Wählen neu berechnet' : null,
             ];
         }
 
@@ -442,15 +465,18 @@ trait MediaPickerTrait
      * Why there is no upload into $folder here, or null. Public is shown and enforced, never
      * switched (decision 4): with `public` only a folder that delivers openly takes an upload.
      */
-    private function pickUploadRefusal(Folder $folder, bool $public): ?string
+    private function pickUploadRefusal(Folder|AreaPlace $folder, bool $public): ?string
     {
-        if ($folder->getParentId() === null) {
-            return 'In den obersten Ordner kann nichts hochgeladen werden. Bitte einen Unterordner wählen.';
-        }
-        if (!Authz::create()->allows('folder', (int) $folder->getId(), 'write')) {
-            return 'In diesen Ordner darfst du nichts hochladen.';
-        }
-        if ($public && $this->docService()->effectiveFolderDeliveryMode($folder) !== 'public') {
+        if ($folder instanceof Folder) {
+            if ($folder->getParentId() === null) {
+                return 'In den obersten Ordner kann nichts hochgeladen werden. Bitte einen Unterordner wählen.';
+            }
+            if (!Authz::create()->allows('folder', (int) $folder->getId(), 'write')) {
+                return 'In diesen Ordner darfst du nichts hochladen.';
+            }
+        } // a place to come is handed out only to a person who may make it ({@see MediaSlotTrait::pickSlotFolder()})
+        $mode = $folder instanceof AreaPlace ? $folder->deliveryMode : null;
+        if ($public && ($mode ?? $this->docService()->effectiveFolderDeliveryMode($folder)) !== 'public') {
             return 'Dieser Ordner liefert nicht öffentlich aus. Hochladen nur in einen öffentlichen Ordner. '
                 . 'Einen Ordner öffentlich stellen geht im Drive (Bearbeiten → Auslieferung).';
         }
@@ -477,9 +503,13 @@ trait MediaPickerTrait
             maxBytes:    UploadService::serverMaxBytes(),
             onConflict:  UploadPolicy::CONFLICT_ASK,
             shape:       'drop',
-            label:       $accept === 'image' ? 'Bilder hierher ziehen' : 'Dateien hierher ziehen',
+            label:       (['image' => 'Bilder', 'video' => 'Videos'][$accept] ?? 'Dateien') . ' hierher ziehen',
             // The component's own hint would read «IMAGE/*»: what a user cannot guess, in words.
-            hint:        $accept === 'image' ? 'Bilder · bis ' . UploadPolicy::formatBytes($imageMax) . ' · mehrere' : $hint,
+            hint:        match (true) {
+                $accept === 'image'                  => 'Bilder · bis ' . UploadPolicy::formatBytes($imageMax) . ' · mehrere',
+                $accept === 'video' && $hint === '' => 'Videos · bis ' . UploadPolicy::formatBytes(UploadService::serverMaxBytes()) . ' · mehrere',
+                default                              => $hint,
+            },
             maxBytesPer: ['image/*' => UploadService::effectiveMaxUploadBytes()],
             image:       $image,
         );
@@ -489,12 +519,16 @@ trait MediaPickerTrait
 
     /**
      * `target`, `root`, `accept`, `public` of the request — the POST first (the forms carry them
-     * back), then the address; with a `slot` also the field's `label` and `value`, and neither
-     * `root` nor `accept`. Null when `accept` is one the picker does not know.
+     * back), then the address; with a `slot` also the field's `label` and `value`, and no `root`.
+     * Null when `accept` is one the picker does not know.
      *
-     * @return array{target: string, root: string, accept: string, public: bool, slot: ?int, label: string, value: ?int}|null
+     * With an `area` the `slot` is the folder the server finds by it, 0 while there is none; a folder the
+     * request names beside it is not read.
+     *
+     * @param bool $area the way in for a content area: without the name it is an area nobody declared
+     * @return array{target: string, root: string, accept: string, public: bool, area: array{slug: string, slot: string, place: AreaPlace|string}|null, slot: ?int, label: string, value: ?int}|null
      */
-    private function pickState(): ?array
+    private function pickState(bool $area = false): ?array
     {
         $request = DI::getRequest();
         $read    = static function (string $name) use ($request): mixed {
@@ -502,17 +536,21 @@ trait MediaPickerTrait
 
             return $posted ?? $request->getGetParameter($name);
         };
-        $slot   = MediaField::slot($read('slot'));
-        $accept = $slot !== null ? '' : MediaField::accept($read('accept') ?? '');
+        $accept = MediaField::accept($read('accept') ?? '');
         if ($accept === null) {
             return null;
         }
+        $named = $area || $read('area') !== null ? $this->pickArea($read('area'), $read('area_slot')) : null;
+        $slot  = $named === null
+            ? MediaField::slot($read('slot'))
+            : ($named['place'] instanceof AreaPlace ? (int) $named['place']->folder?->getId() : 0);
 
         return [
             'target' => MediaField::target($read('target')),
             'root'   => $slot !== null ? '' : MediaField::root($read('root')),
             'accept' => $accept,
             'public' => (string) ($read('public') ?? '') === '1',
+            'area'   => $named,
             'slot'   => $slot,
             'label'  => $slot !== null && is_string($label = $read('label')) ? mb_substr(trim($label), 0, 60) : '',
             'value'  => $slot !== null ? (MediaField::slot($read('value')) ?: null) : null,
@@ -533,14 +571,16 @@ trait MediaPickerTrait
     private function pickKeep(array $state, string $origin): array
     {
         return array_filter([
-            'target'  => $state['target'],
-            'root'    => $state['root'],
-            'accept'  => $state['accept'],
-            'public'  => $state['public'] ? '1' : '',
-            'slot'    => (string) $state['slot'],
-            'label'   => $state['label'],
-            'value'   => (string) $state['value'],
-            '_origin' => $origin === WindowOrigin::PAGE ? '' : $origin,
+            'target'    => $state['target'],
+            'root'      => $state['root'],
+            'accept'    => $state['accept'],
+            'public'    => $state['public'] ? '1' : '',
+            'area'      => $state['area']['slug'] ?? '',
+            'area_slot' => $state['area']['slot'] ?? '',
+            'slot'      => $state['area'] === null ? (string) $state['slot'] : '',
+            'label'     => $state['label'],
+            'value'     => (string) $state['value'],
+            '_origin'   => $origin === WindowOrigin::PAGE ? '' : $origin,
         ], static fn(string $v): bool => $v !== '');
     }
 

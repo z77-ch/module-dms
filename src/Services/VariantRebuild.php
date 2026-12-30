@@ -28,6 +28,9 @@ use Z77\Module\Dms\Images\DocumentKind;
  * address collides with another of its folder is reported ({@see SaveService::REBUILD_COLLISION})
  * and left untouched — not a failure. A picture in a folder that lists video types only is skipped.
  *
+ * Kept stock ({@see Document::isKept()}) is reported as {@see SaveService::REBUILD_KEPT} and its variants
+ * are never touched, also not with `$reencode` or named by `$onlyId`: a person chooses or adjusts it.
+ *
  * With `$apply` the pass also fills {@see Document::$transparent} of pictures stored before it
  * existed (DMS-FOLDER-KEY-001), read from the original.
  *

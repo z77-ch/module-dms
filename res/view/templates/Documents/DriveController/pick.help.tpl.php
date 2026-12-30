@@ -6,12 +6,13 @@
  */
 ?>
 <h3>Bild oder Video auswählen</h3>
-<p>Das Feld gehört zu einem festen Ordner im Drive. Dieser Ordner bestimmt, welche Bild- und Videotypen möglich sind. Du musst weder einen Ordner noch einen Typ wählen.</p>
+<p>Das Feld gehört zu einem festen Ordner im Drive. Dieser Ordner bestimmt, welche Bild- und Videotypen möglich sind. Du musst weder einen Ordner noch einen Typ wählen. Steht im Fenster keine Zeile «Bildtyp» oder «Videotyp», ist der Ordner an keinen Typ gebunden: Eine Datei wird gespeichert, wie sie ist, ein Bild in den üblichen Grössen.</p>
 
 <h3>In diesem Ordner</h3>
 <p>Zeigt, was schon im Ordner liegt. <strong>Ein Klick auf ein Bild oder ein Video wählt es</strong>, das Fenster schliesst sich. Was jetzt im Feld steht, ist umrandet.</p>
-<p>Mit <strong>Dateien hierher ziehen</strong> oder <strong>auswählen</strong> lädst du neue Dateien in den Ordner. Eine einzelne neue Datei steht danach gleich im Feld. Bei mehreren wählst du mit einem Klick.</p>
+<p>Mit <strong>Dateien hierher ziehen</strong> oder <strong>auswählen</strong> lädst du neue Dateien in den Ordner. Gibt es den Ordner noch nicht, entsteht er mit der ersten Datei. Eine einzelne neue Datei steht danach gleich im Feld. Bei mehreren wählst du mit einem Klick.</p>
 <p><strong>Das Bild liegt schon im Ordner</strong> (gleicher Name, gleicher Inhalt): Es gibt keine zweite Kopie, das vorhandene Bild kommt ins Feld. Mit <strong>Bilder einzeln anpassen</strong> öffnet sich vorher «Bild anpassen» für das vorhandene Bild. <strong>Eine Änderung daran gilt überall, wo dieses Bild verwendet wird.</strong> Anpassen darf es nur, wer es hochgeladen hat oder verwalten darf.</p>
+<p><strong>Alter Stand: wird beim Wählen neu berechnet</strong> steht bei einem Bild, das von der bisherigen Website übernommen wurde. Dein Klick rechnet es auf den Bildtyp dieses Ordners, mit dem Ausschnitt in der Mitte. Darfst du es anpassen, öffnet sich gleich «Bild anpassen». <strong>Der neue Ausschnitt gilt sofort überall, wo dieses Bild verwendet wird</strong>, auch wenn du das Formular danach nicht speicherst.</p>
 <ul>
     <li>Der Bildtyp ergibt sich aus der Form: hoch oder quer.</li>
     <li>Ein zu kleines Bild wird gespeichert, mit einem Hinweis. Es wird nicht vergrössert.</li>

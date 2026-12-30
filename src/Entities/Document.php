@@ -115,6 +115,15 @@ class Document
      */
     private ?bool $transparent = null;
 
+    /**
+     * Kept stock (CONTENT-AREA-FOLDER-001): since when (ISO datetime) this document stands as a project's
+     * script took it over ({@see \Z77\Module\Dms\Content\ContentAreas::adopt()}), whatever its folder says;
+     * null = an ordinary document. While it is set nothing recomputes the variants unasked
+     * ({@see \Z77\Module\Dms\Services\SaveService::rebuildVariants()}). It ends when a person chooses or
+     * adjusts the picture or its file is replaced. Server-controlled, no `#[Clean]`.
+     */
+    private ?string $kept = null;
+
     /** Module-specific free data (e.g. invoice number) — avoids schema churn. */
     private array $meta = [];
 
@@ -189,6 +198,8 @@ class Document
     public function getVideo(): array { return $this->video; }
     public function isDisplayVideo(): bool { return $this->video !== []; }
     public function getTransparent(): ?bool { return $this->transparent; }
+    public function getKept(): ?string { return $this->kept; }
+    public function isKept(): bool { return $this->kept !== null; }
     public function getMeta(): array { return $this->meta; }
     public function getAltMap(): array { return $this->alt; }
     public function getCaptionMap(): array { return $this->caption; }
@@ -231,6 +242,7 @@ class Document
     public function setImage(mixed $image): void { $this->image = is_array($image) ? $image : []; }
     public function setVideo(mixed $video): void { $this->video = is_array($video) ? $video : []; }
     public function setTransparent(?bool $transparent): void { $this->transparent = $transparent; }
+    public function setKept(?string $kept): void { $this->kept = $kept ?: null; }
     public function setMeta(mixed $meta): void { $this->meta = is_array($meta) ? $meta : []; }
     public function setAlt(mixed $alt): void { $this->alt = is_array($alt) ? $alt : []; }
     public function setCaption(mixed $caption): void { $this->caption = is_array($caption) ? $caption : []; }

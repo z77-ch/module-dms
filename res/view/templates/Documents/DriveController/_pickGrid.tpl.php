@@ -13,9 +13,10 @@
  *
  * Every item is a SUBMIT of the choose form (`form="<formId>" name="doc"`): the click on the picture
  * is the choice, Enter / Space too — the owner's exception to «only the icon takes» (2026-12-20).
- * One that may not be chosen is `disabled` and names its reason.
+ * One that may not be chosen is `disabled` and names its reason; `note` says what the choice does to
+ * a kept picture.
  *
- * @var list<array{id:int, name:string, ext:string, thumbUrl:?string, dims:?string, choosable:bool, reason:?string}> $items  the page
+ * @var list<array{id:int, name:string, ext:string, thumbUrl:?string, dims:?string, choosable:bool, reason:?string, note:?string}> $items  the page
  * @var \Z77\Shared\Listing\ListState $list  the search and the page
  * @var \Z77\Shared\Paging\Paging $paging
  * @var int        $all      documents of the folder that can stand here, whatever the search shows
@@ -28,12 +29,13 @@
  * @var string     $accept
  * @var int|null   $fresh   id of a document this upload just added (marked)
  * @var bool       $slot    the picker of ONE folder ({@see _pickSlot.tpl.php}): its elements are pictures and videos
+ * @var bool       $typed   that folder has a list of types; without one it is plain storage
  * @var int|null   $current id the field holds now (a slot's picker marks it)
  */
 $slot     = !empty($slot);
-$noun     = $slot ? 'Eintrag' : ($accept === 'image' ? 'Bild' : 'Dokument');
-$unit     = $slot ? 'Einträge' : ($accept === 'image' ? 'Bilder' : 'Dokumente');
-$none     = $slot ? 'kein Bild und kein Video' : 'kein ' . $noun;
+$kind     = ['image' => ['Bild', 'Bilder'], 'video' => ['Video', 'Videos']][$accept] ?? null;
+[$noun, $unit] = $slot ? ['Eintrag', 'Einträge'] : ($kind ?? ['Dokument', 'Dokumente']);
+$none     = $slot && $kind === null ? (!empty($typed) ? 'kein Bild und kein Video' : 'keine Datei') : 'kein ' . ($kind[0] ?? $noun);
 $searched = $list->isActive();
 ?>
 <div class="dms-pick__list" data-fetch-region="<?= e($domId) ?>-list" data-fetch-region-src="<?= e($src ?? $pickUrl) ?>" data-dms-pick-grid>
@@ -63,7 +65,7 @@ $searched = $list->isActive();
         <button type="submit" form="<?= e($formId) ?>" name="doc" value="<?= (int) $item['id'] ?>"
                 class="dms-pick__item<?= $item['choosable'] ? '' : ' is-disabled' ?><?= $isFresh || $isCurrent ? ' is-fresh' : '' ?>"<?= $isCurrent ? ' aria-current="true"' : '' ?>
                 <?= $item['choosable'] ? '' : 'disabled' ?>
-                title="<?= e($item['name'] . ($item['reason'] !== null ? ': ' . $item['reason'] : '')) ?>"
+                title="<?= e($item['name'] . (($item['reason'] ?? $item['note']) !== null ? ': ' . ($item['reason'] ?? $item['note']) : '')) ?>"
                 <?= $isFresh ? 'data-dms-pick-fresh' : '' ?>>
             <span class="dms-pick__thumb">
                 <?php if ($item['thumbUrl'] !== null): ?>
@@ -73,8 +75,8 @@ $searched = $list->isActive();
                 <?php endif; ?>
             </span>
             <span class="dms-pick__name"><?= e($item['name']) ?></span>
-            <?php if ($item['reason'] !== null): ?>
-            <span class="dms-pick__reason"><?= e($item['reason']) ?></span>
+            <?php if (($item['reason'] ?? $item['note']) !== null): ?>
+            <span class="dms-pick__reason"><?= e($item['reason'] ?? $item['note']) ?></span>
             <?php elseif ($item['dims'] !== null): ?>
             <span class="dms-pick__meta"><?= e($item['dims']) ?></span>
             <?php endif; ?>

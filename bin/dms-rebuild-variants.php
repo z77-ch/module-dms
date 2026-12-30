@@ -26,6 +26,10 @@
  * `collision` row names two pictures of one folder on the same address: neither is touched until
  * one is renamed.
  *
+ * Kept stock (CONTENT-AREA-FOLDER-001): a picture a project's script took over as it was is reported as
+ * `kept` and never recomputed, also not with `--reencode` or named by `--id`. It is computed when a
+ * person chooses it in the picker or applies «Bild anpassen».
+ *
  * Folder types (DMS-FOLDER-KEY-001): the trial run also lists the folders whose stored profile
  * names a type that `folderTypesConfig.inc.php` does not give them, with the line to write there. Check
  * that list BEFORE `--apply`: without the line their pictures are computed as in a folder without a

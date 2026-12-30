@@ -208,8 +208,8 @@ final class UploadService
      * type by shape, public copy without metadata). The source and its folder stay as they are; the
      * copy keeps its image texts and names it in `meta.copiedFrom`.
      *
-     * Only a picture a folder with a list can use is taken: live and active, not sealed (a copy
-     * would leave the vault), {@see FolderTypeList::fitsSource()}. The same original twice into one
+     * Only a picture the folder can use is taken: live and active, not sealed (a copy would leave the
+     * vault), and in a folder with a list {@see FolderTypeList::fitsSource()}. The same original twice into one
      * folder is one document: the one that is there is handed back, untouched. A taken name counts
      * up («see-2.jpg»), nothing is ever overwritten.
      *
@@ -226,15 +226,18 @@ final class UploadService
         if ($docs->effectiveDeliveryMode($source) === 'sealed') {
             throw new \RuntimeException('Ein versiegeltes Bild lässt sich nicht übernehmen.');
         }
-        $list = $this->saveService->folderRules()->of($targetFolderId)->list
-            ?? throw new \RuntimeException('Für diesen Ordner ist kein Typ konfiguriert.');
-        if (!self::isCopySource($source, $list) || !$docs->isActiveChain($source)) {
-            throw new \RuntimeException('Dieses Bild passt nicht in diesen Ordner: Es ist zu klein, hat Transparenz oder ist kein JPG, PNG oder WebP.');
+        $rule = $this->saveService->folderRules()->of($targetFolderId);
+        if (!self::isCopySource($source, $rule->list) || !$docs->isActiveChain($source)) {
+            throw new \RuntimeException($rule->list !== null
+                ? 'Dieses Bild passt nicht in diesen Ordner: Es ist zu klein, hat Transparenz oder ist kein JPG, PNG oder WebP.'
+                : 'Dieses Bild lässt sich nicht übernehmen: Es ist inaktiv oder kein JPG, PNG oder WebP.');
         }
+        // The image types that can meet it: the list's, else the partition's `default` where that is one.
+        $types    = $rule->list?->imageTypes ?? (($rule->profile?->isImageType() ?? false) ? [$rule->profile] : []);
         $original = $this->saveService->imageSource($source)['path'] ?? throw new \RuntimeException('Das Original dieses Bildes fehlt.');
 
         // Looked up and stored under one lock: two clicks at once give one document.
-        return $this->saveService->underImageLock(function () use ($docs, $source, $original, $list, $targetFolderId, $createdBy): Document {
+        return $this->saveService->underImageLock(function () use ($docs, $source, $original, $types, $targetFolderId, $createdBy): Document {
             $taken = [];
             foreach ($docs->listByFolder($targetFolderId) as $doc) {
                 if ($doc->getChecksum() === $source->getChecksum() && $this->authz->allows('document', (int) $doc->getId(), 'read')) {
@@ -258,7 +261,7 @@ final class UploadService
                     null,
                     false,
                     // «Bild anpassen» follows; a folder of JPG types alone has no use for a transparent one.
-                    array_filter($list->imageTypes, static fn ($type): bool => $type->format !== 'jpg') !== [],
+                    array_filter($types, static fn ($type): bool => $type->format !== 'jpg') !== [],
                     $source,
                 );
             } finally {
@@ -267,13 +270,13 @@ final class UploadService
         });
     }
 
-    /** Whether a document's original can be taken over into a folder of this list — by its record alone. */
-    public static function isCopySource(Document $doc, FolderTypeList $list): bool
+    /** Whether a document's original can be taken over into a folder of this list (null = any still picture) — by its record alone. */
+    public static function isCopySource(Document $doc, ?FolderTypeList $list): bool
     {
         return $doc->getKind() === DocumentKind::Image->value
             && ImageTypeRenderer::isEligibleMime($doc->getMimeType())
             && $doc->getWidth() !== null && $doc->getHeight() !== null
-            && $list->fitsSource($doc->getWidth(), $doc->getHeight(), $doc->getTransparent());
+            && ($list?->fitsSource($doc->getWidth(), $doc->getHeight(), $doc->getTransparent()) ?? true);
     }
 
     /** @param array<string, true> $taken lower-case original names of the target folder */

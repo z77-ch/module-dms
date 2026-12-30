@@ -64,14 +64,14 @@
         return next;
     }
 
-    /* A field bound to a folder (`slot`): the picker marks the element the field holds NOW. */
+    /* A field bound to a folder (`slot`, or the `area` it belongs to): the picker marks the element the field holds NOW. */
     function sendValue(field, pick) {
         var input = field.querySelector('[data-media-field-input]');
         ['data-window-open', 'href'].forEach(function (name) {
             var value = pick.getAttribute(name);
             if (!value || !input) return;
             var url = new URL(value, window.location.href);
-            if (!url.searchParams.has('slot')) return;
+            if (!url.searchParams.has('slot') && !url.searchParams.has('area')) return;
             if (input.value !== '') url.searchParams.set('value', input.value);
             else url.searchParams.delete('value');
             pick.setAttribute(name, url.pathname + url.search);

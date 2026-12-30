@@ -8,6 +8,7 @@ use Z77\Core\DI,
     Z77\Core\Http\Response\JsonResponse,
     Z77\Shared\Attributes\Fetch,
     Z77\Shared\Attributes\HttpMethod,
+    Z77\Module\Dms\Content\AreaPlace,
     Z77\Module\Dms\Entities\Document,
     Z77\Module\Dms\Entities\Folder,
     Z77\Module\Dms\Services\ChunkedUploadService,
@@ -26,7 +27,8 @@ use Z77\Core\DI,
  * Why its own: the Drive's `chunk-*` and `video*` actions ask the domain alone and stay ADMIN. An editor
  * comes here, and every action first runs {@see pickVideoPlace()}: the slot is the only target, readable,
  * with a video type; `write` on it; publicly delivered when the field asks for it. No action reads a
- * folder id, and an upload begun for another folder is refused.
+ * folder id, and an upload begun for another folder is refused. For a content area whose folder does not exist
+ * yet `pick-chunk-begin` makes it; the others then have nothing to work on.
  *
  * The field's video (`value`, sent by `media-field.js`) is the target when it is a display video in the
  * slot: the files ADD to it, for which `write` on the slot is enough (owner 2026-12-30; replacing or
@@ -36,7 +38,7 @@ use Z77\Core\DI,
  * `dms-pick-fresh {video}` with the staged file, `dms-adjusted {video}` with the answer, `media-pick.js`
  * puts them together and submits the picker's own choice form.
  *
- * URL (host-relative), all with the picker's state in the query (`slot`, `target`, `public`, `value`):
+ * URL (host-relative), all with the picker's state in the query (`slot` or `area` / `area_slot`, `target`, `accept`, `public`, `value`):
  * `drive/pick-chunk-begin|append|status|stage|abort` · `drive/pick-video` · `pick-video-frame|apply|discard`.
  */
 trait MediaVideoTrait
@@ -50,8 +52,12 @@ trait MediaVideoTrait
             if (!str_ends_with(strtolower((string) DI::getRequest()->getPostParameter('name')), '.' . VideoSet::EXT)) {
                 throw new ChunkUploadException('In Teilen kommen hier nur Videos (MP4) an.', 415);
             }
+            $folder = $this->pickMakeFolder($place['state'], $place['folder']);
+            if (is_string($folder)) {
+                throw new ChunkUploadException($folder, 403);
+            }
 
-            return $this->chunkBegin((int) $place['folder']->getId());
+            return $this->chunkBegin((int) $folder->getId());
         });
     }
 
@@ -175,9 +181,10 @@ trait MediaVideoTrait
      * Where a film of this request goes, or why it may not: the checks of the picker's upload
      * ({@see MediaPickerTrait::pickUploadAction()}), a video type, and the field's video.
      *
-     * @return array{state: array<string, mixed>, folder: Folder, doc: ?Document}|string
+     * @param bool $first the request that may be the area's first: only there `folder` can be a place to come
+     * @return array{state: array<string, mixed>, folder: Folder|AreaPlace, doc: ?Document}|string
      */
-    private function pickVideoPlace(): array|string
+    private function pickVideoPlace(bool $first = false): array|string
     {
         $state = $this->pickState();
         if ($state === null || $state['slot'] === null) {
@@ -191,8 +198,23 @@ trait MediaVideoTrait
         if ($why !== null) {
             return $why;
         }
-        if ($this->pickSlotList($folder)->videoTypes === []) {
-            return $this->pickSlotList($folder)->refusal();
+        if (!MediaField::accepts($state['accept'], 'video')) {
+            return 'Dieses Feld nimmt nur Bilder.';
+        }
+        // A folder without a list has no display videos: a film goes there as a plain file, by `pick-upload`.
+        $list = $this->pickSlotRule($folder)->list;
+        if ($list === null) {
+            $path = $folder instanceof AreaPlace
+                ? implode('/', $folder->path)
+                : implode('/', array_map(static fn (Folder $f): string => $f->getSlug(), $this->pickSlotChain($folder)));
+
+            return ($path !== '' ? "Für «{$path}»" : 'Für diesen Ordner') . ' ist kein Typ konfiguriert.';
+        }
+        if ($list->videoTypes === []) {
+            return $list->refusal();
+        }
+        if ($folder instanceof AreaPlace) {
+            return $first ? ['state' => $state, 'folder' => $folder, 'doc' => null] : 'Ablageort nicht gefunden.';
         }
         $doc = $this->pickFieldVideo($state, $folder);
 
@@ -227,12 +249,13 @@ trait MediaVideoTrait
     /**
      * {@see pickVideoPlace()} for the chunk endpoints, which refuse by exception.
      *
-     * @return array{state: array<string, mixed>, folder: Folder, doc: ?Document}
+     * @param bool $begun an upload that has begun goes on; false = it begins, `folder` may be a place to come
+     * @return array{state: array<string, mixed>, folder: Folder|AreaPlace, doc: ?Document}
      * @throws ChunkUploadException
      */
     private function pickChunkPlace(bool $begun = true): array
     {
-        $place = $this->pickVideoPlace();
+        $place = $this->pickVideoPlace(!$begun);
         if (is_string($place)) {
             throw new ChunkUploadException($place, 403);
         }

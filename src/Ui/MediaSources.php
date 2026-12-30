@@ -10,12 +10,12 @@ use Z77\Module\Dms\Entities\Document,
 ;
 
 /**
- * The pictures of the whole Drive a folder with a list can take over — what the picker's tab «Aus
+ * The pictures of the whole Drive a folder can take over — what the picker's tab «Aus
  * dem Drive» shows ({@see MediaSlotTrait}, DMS-FOLDER-KEY-001). Presentation: the copy asks every
  * condition again ({@see UploadService::copyFrom()}).
  *
  * A picture is here when it lies in a folder the session may `read` and may be read itself, is live
- * and active, not sealed, and fits the list ({@see UploadService::isCopySource()}). What is not here
+ * and active, not sealed, and fits the folder's list, if it has one ({@see UploadService::isCopySource()}). What is not here
  * is not counted, named or hinted at: a folder's path is printed only as far up as the session may
  * read, and the folder filter knows no other folder.
  *
@@ -36,8 +36,11 @@ final class MediaSources
     /** @var array<int, bool> document id => not delivered publicly */
     private array $protected = [];
 
-    /** @param list<Folder> $folders every folder */
-    public function __construct(array $folders, FolderTypeList $list, private DocumentService $docs, private Authz $authz)
+    /**
+     * @param list<Folder>        $folders every folder
+     * @param FolderTypeList|null $list    of the folder that takes one; null = it has none, every still picture
+     */
+    public function __construct(array $folders, ?FolderTypeList $list, private DocumentService $docs, private Authz $authz)
     {
         // Siblings in the editor's order, as the Drive's tree.
         usort($folders, static fn (Folder $a, Folder $b): int => [$a->getSortKey(), (int) $a->getId()] <=> [$b->getSortKey(), (int) $b->getId()]);

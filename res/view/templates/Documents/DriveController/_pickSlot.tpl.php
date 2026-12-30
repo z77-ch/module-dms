@@ -1,13 +1,13 @@
 <?php
 /**
  * The media picker of ONE folder (`Ui\MediaSlotTrait`, DMS-FOLDER-KEY-001, board «Picker auf einen
- * Ordner» 2026-12-29) — opened by a media field with a `slot`. A window like the picker without one
+ * Ordner» 2026-12-29) — opened by a media field with a `slot` or an `area`. A window like the picker without one
  * ({@see _pick.tpl.php}: same mask, same choice form, same grid), without a tree: the folder is the
  * field's, the head only says where one is.
  *
  * Two tabs, links that load this window again: «In diesem Ordner» (the upload into the folder and its
- * elements, a click chooses) and «Aus dem Drive» ({@see _pickSource.tpl.php}). A folder without a
- * configured type shows that sentence and nothing else.
+ * elements, a click chooses; a content area's folder may be still to come, `folder` is then its place) and «Aus dem Drive» ({@see _pickSource.tpl.php}). A folder without a
+ * configured type has no type lines, a slot that cannot open shows the sentence and nothing else.
  *
  * `data-dms-pick` + `data-dms-pick-take`: `media-pick.js` sends the choice form for an element that
  * has just come into the folder — the same request as the click on its tile.
@@ -23,7 +23,7 @@
  * @var string|null $refusal     why there is no picker here: shown alone
  * @var bool        $drive       the tab «Aus dem Drive»
  * @var string|null $uploadNote  why nothing can come into the folder
- * @var array{id: int, name: string, up: list<string>, mode: string} $folder  tab «In diesem Ordner», as all below
+ * @var array{name: string, up: list<string>, mode: string} $folder  tab «In diesem Ordner», as all below
  * @var list<string> $imageLine  «Kachel hoch · 1100 × 1600 · WebP», one per image type
  * @var list<string> $videoLine  one per video type
  * @var string|null $videoNote   the field holds a video: new films add to it, or why they cannot
