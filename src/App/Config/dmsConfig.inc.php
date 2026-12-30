@@ -71,6 +71,16 @@ return [
         'sharpen' => 'medium',
     ],
 
+    // Whether the Drive offers and starts the recomputation of WAITING pictures by itself («Typ passt
+    // nicht zum Ordner», «Fassungen fehlen»). A recomputation drops the old variants: a project whose
+    // website still reads the old variant names sets `false`. It switches exactly this:
+    //   - the bar «… Bilder warten auf neue Fassungen» with «Neu rechnen» above the document list,
+    //   - the recomputation after a folder move and after a change of a folder's «Bildprofil».
+    // It does NOT switch: a move of documents (one or several; the moved pictures follow their new
+    // folder), the action `drive/recompute-image` that move uses, `bin/dms-rebuild-variants.php`.
+    // The marks at the rows stay. On only for `true`; a project file without the key = on.
+    'recomputeWaitingImages' => true,
+
     // Chunked upload (F3, a client project 2026-10-31): a file bigger than one request may be
     // (host cap — cyon 500 MB — and PHP's upload_max_filesize / post_max_size) goes up in
     // pieces of this size ({@see \Z77\Module\Dms\Services\ChunkedUploadService}). Clamped

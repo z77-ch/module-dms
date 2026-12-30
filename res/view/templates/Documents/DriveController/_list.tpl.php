@@ -10,7 +10,8 @@
  * @var int|null $selectedFolderId
  * @var int|null $selectedDoc       current selected document (context for the ⋮ action hub)
  * @var array{ids: list<int>, url: string, pane: string}|null $recompute  the documents of the folder
- *      that wait for «Neu rechnen» (stage 5): the bar above the list, drive.js runs the loop
+ *      that wait for «Neu rechnen» (stage 5): the bar above the list, drive.js runs the loop;
+ *      null when none waits or `dmsConfig['recomputeWaitingImages']` is off
  */
 $listBase = $base . '/drive/list';
 $paneBase = $base . '/drive/pane';
@@ -33,9 +34,9 @@ $ctx = '&folder=' . ($selectedFolderId ?? '') . '&doc=' . ($selectedDoc ?? '');
   </button>
   <?php if (!empty($recompute)): /* pictures waiting for their image type's sizes (stage 5, board 2026-12-28) */ ?>
   <?php $n = count($recompute['ids']); ?>
-  <div class="be-list__bar dms-filelist__waiting" role="status">
-    <span><strong><?= $n === 1 ? '1 Bild wartet' : $n . ' Bilder warten' ?> auf neue Fassungen</strong></span>
-    <button type="button" class="be-btn be-btn--confirm" data-dms-recompute="<?= e(json_encode(['ids' => $recompute['ids'], 'url' => $recompute['url'], 'pane' => $recompute['pane']], JSON_UNESCAPED_SLASHES)) ?>">Neu rechnen</button>
+  <div class="dms-filelist__waiting" role="status">
+    <span class="dms-filelist__waiting-text"><?= $n === 1 ? '1 Bild wartet' : $n . ' Bilder warten' ?> auf neue Fassungen</span>
+    <button type="button" class="dms-btn dms-btn--ghost" data-dms-recompute="<?= e(json_encode(['ids' => $recompute['ids'], 'url' => $recompute['url'], 'pane' => $recompute['pane']], JSON_UNESCAPED_SLASHES)) ?>">Neu rechnen</button>
   </div>
   <?php endif; ?>
   <?php if (empty($files)): ?>

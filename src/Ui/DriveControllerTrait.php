@@ -354,6 +354,35 @@ trait DriveControllerTrait
     }
 
     /**
+     * Whether the Drive offers and starts the recomputation of waiting pictures by itself
+     * (`dmsConfig['recomputeWaitingImages']`, absent = on): the list's bar with «Neu rechnen» and
+     * {@see withFolderRecompute()}. A move of documents and {@see recomputeImageAction()}, which its
+     * loop needs, do not ask it.
+     */
+    private function recomputesWaitingImages(): bool
+    {
+        return DI::getConfigManager()->getArrayConfig('App/Config/dmsConfig', self::DMS_NS)->get('recomputeWaitingImages', true) === true;
+    }
+
+    /**
+     * $response with the recompute loop for every picture that waits in the folder and below, after
+     * a folder move or a change of its profile; unchanged when none waits or the project switched
+     * it off ({@see recomputesWaitingImages()}) — the pictures then keep their marks.
+     */
+    private function withFolderRecompute(FetchResponse $response, int $folderId): FetchResponse
+    {
+        $loop = $this->recomputesWaitingImages()
+            ? $this->recomputeCommand($this->docService()->waitingForImagesIn($folderId), $folderId)
+            : null;
+        if ($loop !== null) {
+            unset($loop['action']);
+            $response->addCommand('dms-recompute', $loop);
+        }
+
+        return $response;
+    }
+
+    /**
      * Closes the modal and refreshes the Drive panes for the given folder/document —
      * the success response of an in-place document action (rename/move/delete). No page
      * reload, so the open folder + selection are preserved.
@@ -685,10 +714,8 @@ trait DriveControllerTrait
                 $response = $this->paneRefresh($folderId, $type === 'document' ? $id : null);
                 // Another profile where the partition's `default` is an image type: the pictures of the
                 // folder (and those below) wait for «Neu rechnen». A list of types never changes here.
-                if ($type === 'folder' && $this->folderRepo()->find($id)?->getProfile() !== $oldProfile
-                    && ($loop = $this->recomputeCommand($this->docService()->waitingForImagesIn($id), $id)) !== null) {
-                    unset($loop['action']);
-                    $response->addCommand('dms-recompute', $loop);
+                if ($type === 'folder' && $this->folderRepo()->find($id)?->getProfile() !== $oldProfile) {
+                    $response = $this->withFolderRecompute($response, $id);
                 }
 
                 return $response;
@@ -1215,13 +1242,8 @@ trait DriveControllerTrait
                 return $this->fetchError($e->getMessage());
             }
             $this->messageService->pushFlash('success', 'Ordner verschoben');
-            $response = $this->paneRefresh($id, null);
-            if (($loop = $this->recomputeCommand($this->docService()->waitingForImagesIn($id), $id)) !== null) {
-                unset($loop['action']);
-                $response->addCommand('dms-recompute', $loop);
-            }
 
-            return $response;
+            return $this->withFolderRecompute($this->paneRefresh($id, null), $id);
         }
 
         $id     = (int) DI::getRequest()->getGetParameter('id');
@@ -1814,6 +1836,7 @@ trait DriveControllerTrait
         $files   = [];
         $preview = null;
         $waiting = [];
+        $showBar = $this->recomputesWaitingImages();
         if ($selectedFolderId !== null && ($readable[$selectedFolderId] ?? false)) {
             foreach ($svc->listByFolder($selectedFolderId) as $doc) {
                 $files[] = $this->fileVm($doc, $svc, $selectedDoc);
@@ -1821,7 +1844,7 @@ trait DriveControllerTrait
                     $preview = $this->previewVm($doc, $svc);
                 }
                 // «Typ passt nicht zum Ordner» / «Fassungen fehlen»: the bar «Neu rechnen» (stage 5).
-                if ($svc->waitsForImages($doc)) {
+                if ($showBar && $svc->waitsForImages($doc)) {
                     $waiting[] = (int) $doc->getId();
                 }
             }

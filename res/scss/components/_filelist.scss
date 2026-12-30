@@ -13,6 +13,24 @@
     font-size:  var(--dms-font-size-sm);
 }
 
+/* ── State line above the rows: «13 Bilder warten auf neue Fassungen» with its one action ──
+   The pane has no padding of its own, so the line brings it: the inline inset of a row
+   (`.dms-file`) puts text and rows on one line, the block inset makes it about as high as a
+   row, the divider is the rows' own. The action is a tool: `.dms-btn--ghost`. */
+.dms-filelist__waiting {
+    display:       flex;
+    flex-wrap:     wrap;
+    align-items:   center;
+    gap:           var(--dms-space-2) var(--dms-space-3);
+    padding:       var(--dms-space-3) var(--dms-space-4);
+    border-bottom: 1px solid var(--dms-line);
+}
+.dms-filelist__waiting-text {
+    font-size:   var(--dms-font-size-sm);
+    font-weight: var(--dms-font-weight-medium);
+    color:       var(--dms-text);
+}
+
 /* ── Bulk selection (v1: delete / move) ──
    Row checkboxes are quiet by default (hover-revealed); once ONE is checked the whole
    selection surface stays visible and the action bar appears — both driven purely by
