@@ -13,7 +13,9 @@ use Z77\Core\DI,
     Z77\Module\Dms\Images\ComputationBusy,
     Z77\Module\Dms\Images\ImageProfile,
     Z77\Module\Dms\Services\ImageAdjustRefused,
-    Z77\Module\Dms\Services\ImageAdjustService
+    Z77\Module\Dms\Services\ImageAdjustService,
+    Z77\Module\Dms\Types\FolderRule,
+    Z77\Module\Dms\Videos\VideoType
 ;
 
 /**
@@ -31,7 +33,12 @@ use Z77\Core\DI,
  * of the stage — and serve only files of the document's own preview directory by a name the
  * service wrote.
  *
- * URL (host-relative): `drive/adjust?ids=&pos=&region=` · `drive/adjust-apply` · `drive/adjust-preview`
+ * In a folder whose list has several image types, step 1 carries the select «Bildtyp»
+ * (DMS-FOLDER-KEY-001): a change fetches the dialog again with `type=<name>`, the server draws the
+ * frame of that type, and `image_type` rides along with preview and «Übernehmen». The service takes
+ * only a name of the folder's list.
+ *
+ * URL (host-relative): `drive/adjust?ids=&pos=&region=&type=` · `drive/adjust-apply` · `drive/adjust-preview`
  * · `drive/adjust-stage?id=` · `drive/adjust-file?id=&f=` · `drive/adjust-discard`.
  *
  * Behind the dialog: the Drive's panes follow every «Übernehmen». A queue opened with `region`
@@ -58,9 +65,11 @@ trait ImageAdjustTrait
         $pos = max(0, min(count($ids) - 1, (int) $request->getGetParameter('pos')));
 
         try {
-            return $this->adjustDialog($ids, $pos, self::adjustRegion($request->getGetParameter('region')));
+            return $this->adjustDialog($ids, $pos, self::adjustRegion($request->getGetParameter('region')), self::adjustType($request->getGetParameter('type')));
         } catch (NotFoundException) {
             return $this->fetchError('Kein Bild zum Anpassen gefunden.');
+        } catch (ImageAdjustRefused $e) {
+            return $this->fetchError($e->getMessage());
         }
     }
 
@@ -94,6 +103,7 @@ trait ImageAdjustTrait
                 (string) ($body['sharpen'] ?? ''),
                 (string) ($body['seen_at'] ?? ''),
                 $by,
+                self::adjustType($body['image_type'] ?? null),
             );
         } catch (ImageAdjustRefused $e) {
             // The dialog stays open with what the person set; the reason in the flash.
@@ -133,7 +143,8 @@ trait ImageAdjustTrait
         // Only the dialog closes (a popup over the picker window): the picker stays for the choice.
         return $this->fetch()
             ->addCommand('refresh-region', ['name' => $region])
-            ->addCommand('close-modal');
+            ->addCommand('close-modal')
+            ->addCommand('dms-adjusted', ['region' => $region, 'id' => $id]);
     }
 
     /**
@@ -160,6 +171,7 @@ trait ImageAdjustTrait
                 (string) ($body['format'] ?? ''),
                 (string) ($body['quality'] ?? ''),
                 (string) ($body['sharpen'] ?? ''),
+                self::adjustType($body['image_type'] ?? null),
             );
         } catch (ImageAdjustRefused $e) {
             return $this->fetch()->setStatus($e->kind === ImageAdjustRefused::THROTTLED ? 'throttled' : 'error')->setData(['message' => $e->getMessage()]);
@@ -234,15 +246,17 @@ trait ImageAdjustTrait
 
     /**
      * The dialog of one picture of the queue. `$region`: the fetch region it refreshes after
-     * «Übernehmen» (carried by its form and by «Nächstes Bild»), null = the Drive's panes.
+     * «Übernehmen» (carried by its form and by «Nächstes Bild»), null = the Drive's panes. `$typeName`:
+     * the type the person chose in the select «Bildtyp», null = the picture's own.
      *
      * @param list<int> $ids
-     * @throws NotFoundException
+     * @throws NotFoundException|ImageAdjustRefused
      */
-    private function adjustDialog(array $ids, int $pos, ?string $region = null): HtmlResponse
+    private function adjustDialog(array $ids, int $pos, ?string $region = null, ?string $typeName = null): HtmlResponse
     {
         $id    = $ids[$pos];
-        $state = ImageAdjustService::create()->state($id);
+        $state = ImageAdjustService::create()->state($id, $typeName);
+        $url   = $this->groupBase() . '/drive/adjust?ids=' . implode(',', $ids) . ($region !== null ? '&region=' . rawurlencode($region) : '') . '&pos=';
         /** @var Document $doc */
         $doc   = $state['doc'];
         /** @var ImageProfile $type */
@@ -256,10 +270,18 @@ trait ImageAdjustTrait
                 'file'       => $doc->getDisplayName() . ', ' . $doc->getWidth() . ' × ' . $doc->getHeight() . ' Pixel, ' . $this->humanSize($doc->getSizeBytes()),
                 'idsCsv'     => implode(',', $ids),
                 'pos'        => $pos,
-                'nextUrl'    => $pos + 1 < count($ids)
-                    ? $this->groupBase() . '/drive/adjust?ids=' . implode(',', $ids) . '&pos=' . ($pos + 1) . ($region !== null ? '&region=' . rawurlencode($region) : '')
-                    : null,
+                'nextUrl'    => $pos + 1 < count($ids) ? $url . ($pos + 1) : null,
+                // The select «Bildtyp»: name => «Kachel quer · 1600 × 1100»; [] = one type, no select.
+                'typeOptions' => count($state['types']) > 1
+                    ? array_combine(
+                        array_map(static fn (ImageProfile $t): string => $t->name, $state['types']),
+                        array_map(fn (ImageProfile $t): string => $this->imageTypeLine($t, false), $state['types']),
+                    )
+                    : [],
+                'typeChosen' => $typeName !== null,
+                'typeUrl'    => $url . $pos . '&type=',
                 'region'     => $region,
+                'notice'     => $region !== null ? MediaField::copyNotice($doc) : null,
                 'stageUrl'   => $this->groupBase() . '/drive/adjust-stage?id=' . $id,
                 'applyUrl'   => $this->groupBase() . '/drive/adjust-apply',
                 'previewUrl' => $this->groupBase() . '/drive/adjust-preview',
@@ -324,6 +346,12 @@ trait ImageAdjustTrait
         return is_string($value) && preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,127}$/', $value) === 1 ? $value : null;
     }
 
+    /** The type name of a request, null for none — whether the folder has it is the service's question. */
+    private static function adjustType(mixed $value): ?string
+    {
+        return is_string($value) && $value !== '' ? $value : null;
+    }
+
     /** @return array<string, string>|null the posted crop fields, null when none came */
     private function adjustCrop(array $body): ?array
     {
@@ -339,11 +367,12 @@ trait ImageAdjustTrait
     }
 
     /**
-     * What the upload dialog and the details say about a folder's image type: «Kachel · 1100 ×
-     * 1600 · WebP», «Galerie · 3300 px breit · JPG» — the largest size, which is what a picture
-     * needs. The type has no label of its own in the config: its name, capitalised.
+     * What the upload dialog and the details say about an image type: «Kachel · 1100 × 1600 ·
+     * WebP», «Galerie · 3300 px breit · JPG» — the largest size, which is what a picture needs;
+     * without `$format` as the select «Bildtyp» names it. The name is the type's `label` of the config,
+     * without one its name as words.
      */
-    private function imageTypeLine(ImageProfile $type): string
+    private function imageTypeLine(ImageProfile $type, bool $format = true): string
     {
         $largest = null;
         foreach ($type->variants as $spec) {
@@ -355,37 +384,76 @@ trait ImageAdjustTrait
             ? $largest->width . ' × ' . $largest->height
             : $largest->width . ' px breit');
 
-        return implode(' · ', array_filter([$this->imageTypeName($type), $size, self::FORMAT_LABELS[$type->format] ?? ''], static fn (string $s): bool => $s !== ''));
+        return implode(' · ', array_filter([$this->imageTypeName($type), $size, $format ? self::FORMAT_LABELS[$type->format] ?? '' : ''], static fn (string $s): bool => $s !== ''));
     }
 
     private function imageTypeName(ImageProfile $type): string
     {
-        return mb_strtoupper(mb_substr($type->name, 0, 1)) . mb_substr($type->name, 1);
+        return $type->label();
+    }
+
+    /** The same for a video type: «Slider · 1920 × 800, 768 × 1024 · MP4», every size in the order of the config. */
+    private function videoTypeLine(VideoType $type): string
+    {
+        return $type->label() . ' · ' . implode(', ', array_map(static fn ($size): string => $size->width . ' × ' . $size->height, $type->sizes)) . ' · MP4';
     }
 
     /**
-     * The image type a folder resolves to (its own, an ancestor's or the partition's), or null —
-     * a legacy profile is none. The ONE question behind the image-type pieces of an upload: the
-     * Drive's folder options and the media picker's shown folder.
+     * What an upload into a folder names BEFORE a file is chosen: a line per type of its list — without
+     * a list the partition's `default` where that is an image type — and the hint the component checks a
+     * picture against. Both lists empty = the folder names no type.
+     *
+     * @return array{image: list<string>, video: list<string>, hint: ?ImageHint}
+     */
+    private function folderTypeLines(FolderRule $rule): array
+    {
+        $images = $rule->list !== null
+            ? array_values($rule->list->imageTypes)
+            : (($rule->profile?->isImageType() ?? false) ? [$rule->profile] : []);
+
+        return [
+            'image' => array_map(fn (ImageProfile $type): string => $this->imageTypeLine($type), $images),
+            'video' => array_map(fn (VideoType $type): string => $this->videoTypeLine($type), array_values($rule->list?->videoTypes ?? [])),
+            'hint'  => $images !== [] ? $this->imageHintOf(...$images) : null,
+        ];
+    }
+
+    /**
+     * The FIRST image type of a folder, for the media picker's shown folder (its upload names one type);
+     * null = none. Everything a folder takes: {@see folderTypeLines()}.
      */
     private function folderImageType(int $folderId, ?\Z77\Module\Dms\Services\SaveService $save = null): ?ImageProfile
     {
-        $type = ($save ?? \Z77\Module\Dms\Services\SaveService::create())->effectiveProfile($folderId);
+        $rule = ($save ?? \Z77\Module\Dms\Services\SaveService::create())->folderRules()->of($folderId);
+        $type = $rule->list !== null ? array_values($rule->list->imageTypes)[0] ?? null : $rule->profile;
 
         return $type !== null && $type->isImageType() ? $type : null;
     }
 
-    /** The upload component's hint for a target folder of this type (UPLOAD-IMAGE-001). */
-    private function imageHintOf(ImageProfile $type): ImageHint
+    /**
+     * The upload component's hint for a target folder of these types (UPLOAD-IMAGE-001). With several
+     * it says only what ALL of them ask for — the smallest width, the smallest height, JPG only —, since
+     * the server picks the type by the picture: no picture is warned of or held back wrongly.
+     */
+    private function imageHintOf(ImageProfile ...$types): ImageHint
     {
-        $largest = null;
-        foreach ($type->variants as $spec) {
-            if ($largest === null || $spec->width > $largest->width) {
-                $largest = $spec;
+        $widths  = [];
+        $heights = [];
+        $opaque  = true;
+        foreach ($types as $type) {
+            $largest = null;
+            foreach ($type->variants as $spec) {
+                if ($largest === null || $spec->width > $largest->width) {
+                    $largest = $spec;
+                }
             }
+            $widths[]  = $largest?->width;
+            $heights[] = $type->aspect() !== null ? $largest?->height : null;
+            $opaque    = $opaque && $type->format === 'jpg';
         }
+        $least = static fn (array $sizes): ?int => in_array(null, $sizes, true) ? null : min($sizes);
 
-        return new ImageHint($largest?->width, $type->aspect() !== null ? $largest?->height : null, $type->format === 'jpg');
+        return new ImageHint($least($widths), $least($heights), $opaque);
     }
 
     /**

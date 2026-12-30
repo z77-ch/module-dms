@@ -10,6 +10,11 @@
  *       'root'  => 'projekte',            // the picker's root: a partition key / slug or a folder id
  *   ], 'Z77\\Module\\Dms') ?>
  *
+ * An element with a folder of its own (DMS-FOLDER-KEY-001) names that folder instead of a root — the
+ * picker then opens on it, the folder's types say what fits, and `root` / `accept` are not read:
+ *
+ *       'slot'  => $tileFolder->getId(),  // resolved by the controller, never taken from a request
+ *
  * It shows the thumbnail (`document/preview`, variant `s`, domain-gated) or an empty frame,
  * «Auswählen …» and «Entfernen», and carries the id in a hidden input. «Auswählen …» opens the
  * picker as an ADR-047 window (`data-window-open`, core.js); the choice answers with commands
@@ -22,9 +27,10 @@
  * script gives it a fresh one at the click on «Auswählen …», before core.js opens the window, so
  * the answer finds the clone and not its sibling.
  *
- * The id is only what the browser sends: the host's SAVE must judge it again (does it exist, may
- * this user read it, is it an image, is it delivered publicly) — the picker's checks are the
- * convenience, not the gate (Rule 7).
+ * The id is only what the browser sends: the host's SAVE MUST judge a changed one again with
+ * `MediaField::refusal($id, ['slot' => …])` (without a slot `'accept' => 'image'`) — does it exist, may
+ * this user read it, does it belong in this field, is it delivered publicly. The picker's checks are
+ * the convenience, not the gate (Rule 7).
  *
  * @var string|null     $name     name of the hidden input — '' / absent: no name (a host that serialises
  *                                its fields itself, the content editor, reads it by `inputAttrs`)
@@ -35,6 +41,7 @@
  * @var string|null     $id       DOM id of the field root; generated when absent or invalid
  * @var string|null     $label    the label (default «Bild»)
  * @var string|int|null $root     picker root: partition key / slug or folder id ('' = every readable partition)
+ * @var int|null        $slot     id of the element's folder: the picker is bound to it
  * @var string|null     $accept   'image' (default) or '' (any kind)
  * @var bool|null       $public   only documents delivered publicly may be chosen (default true)
  * @var bool|null       $required marks the label (the host's save enforces it)
@@ -51,12 +58,9 @@ $accept   = MediaField::accept($accept ?? 'image') ?? 'image';
 $public   = (bool) ($public ?? true);
 $docId    = is_numeric($value ?? null) && (int) $value > 0 ? (int) $value : null;
 $label    = (string) ($label ?? ($accept === 'image' ? 'Bild' : 'Dokument'));
-$pickUrl  = MediaField::url($base . '/drive/pick', [
-    'target' => $fieldId,
-    'root'   => MediaField::root($root ?? ''),
-    'accept' => $accept,
-    'public' => $public,
-]);
+$pickUrl  = MediaField::url($base . '/drive/pick', ['target' => $fieldId] + (($slot ?? null) !== null
+    ? ['slot' => (int) $slot, 'label' => $label, 'value' => $docId]
+    : ['root' => MediaField::root($root ?? ''), 'accept' => $accept]) + ['public' => $public]);
 $inputAttr = (string) ($name ?? '') !== '' ? ' name="' . e((string) $name) . '"' : '';
 foreach ((array) ($inputAttrs ?? []) as $attr => $attrValue) {
     if (preg_match('/^[a-zA-Z][a-zA-Z0-9:_-]*$/', (string) $attr) === 1 && !in_array(strtolower((string) $attr), ['name', 'value', 'type'], true)) {

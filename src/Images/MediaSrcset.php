@@ -116,9 +116,9 @@ final class MediaSrcset
      * type's rows) — and records the type in `profile`. A file the type does not compute (GIF,
      * SVG, animated, «Original ausliefern» before the switch) has no record and keeps the legacy
      * rule, even when `profile` names the type. The STORED profile names what the variants were
-     * computed for; a move without recompute keeps it until the recompute (marked «Bildtyp des
-     * Ordners geändert» in the Drive). A record whose profile no longer names an image type (the
-     * folder went back to a legacy profile) reads as legacy — the rebuild made legacy variants.
+     * computed for; a move without recompute keeps it until the recompute (marked «Typ passt nicht
+     * zum Ordner» in the Drive). A record whose profile no longer names an image type (the
+     * config changed) reads as legacy — the rebuild made legacy variants.
      */
     private function imageTypeOf(Document $doc): ?ImageProfile
     {

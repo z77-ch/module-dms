@@ -13,7 +13,6 @@ use Z77\Module\Dms\Images\ImageChoice;
 use Z77\Module\Dms\Images\ImageOutputSettings;
 use Z77\Module\Dms\Images\ImageProfile;
 use Z77\Module\Dms\Images\ImageTypeRenderer;
-use Z77\Module\Dms\Images\VariantSpec;
 use Z77\Module\Dms\ValueObjects\ActivityEvent;
 use Z77\Shared\Throttle\FileThrottle;
 
@@ -77,28 +76,32 @@ final class ImageAdjustService
 
     /**
      * Whether «Bild anpassen» is offered for a document — no throw, for the Drive's buttons: a
-     * still JPEG / PNG / WebP in a folder whose effective profile is an image type, not
-     * «Original ausliefern», and the person has `manage`.
+     * still JPEG / PNG / WebP that its folder gives an image type, not «Original ausliefern», and the
+     * person has `manage`.
      */
     public function offers(Document $doc): bool
     {
-        return $this->typeOf($doc) !== null && $this->authz->allows('document', (int) $doc->getId(), 'manage');
+        return $this->typesOf($doc) !== [] && $this->authz->allows('document', (int) $doc->getId(), 'manage');
     }
 
     /**
      * What the dialog needs for one picture: the type, the values the type gives (per format),
      * the current crop and choice, the formats this machine writes, the stamp it is opened with.
+     * `types` are the candidates of the select «Bildtyp» — the image types of the folder's list, in
+     * its order; one = no select. Another one is chosen by asking again with its name, the frame then
+     * has its aspect; {@see preview()} and {@see apply()} take the same name.
      *
-     * @return array{doc: Document, type: ImageProfile, aspect: ?float, target: array{w: int, h: ?int},
+     * @param string|null $typeName one of `types`; null = the picture's own, else the one its shape speaks for
+     * @return array{doc: Document, type: ImageProfile, types: list<ImageProfile>, aspect: ?float, target: array{w: int, h: ?int},
      *               crop: ?array{x: int, y: int, w: int, h: int}, cropAuto: bool, inShape: bool,
      *               choice: array{format: ?string, quality: ?int, sharpen: ?string},
      *               defaults: array{format: string, sharpen: string, quality: array<string, int>},
      *               formats: list<string>, transparent: bool, seenAt: string}
-     * @throws NotFoundException
+     * @throws NotFoundException|ImageAdjustRefused
      */
-    public function state(int $id): array
+    public function state(int $id, ?string $typeName = null): array
     {
-        [$doc, $type] = $this->target($id);
+        [$doc, $type] = $this->target($id, $typeName);
         $width  = (int) $doc->getWidth();
         $height = (int) $doc->getHeight();
         $aspect = $type->aspect();
@@ -114,6 +117,7 @@ final class ImageAdjustService
         return [
             'doc'         => $doc,
             'type'        => $type,
+            'types'       => array_values($this->typesOf($doc)),
             'aspect'      => $aspect,
             'target'      => $this->targetSize($type),
             'crop'        => $crop,
@@ -159,9 +163,9 @@ final class ImageAdjustService
      *               ours: array{name: string, bytes: int, w: int, h: int, format: string, quality: ?int, sharpen: string}}
      * @throws NotFoundException|ImageAdjustRefused|\Z77\Module\Dms\Images\ComputationBusy
      */
-    public function preview(int $id, ?array $crop, string $format, string $quality, string $sharpen): array
+    public function preview(int $id, ?array $crop, string $format, string $quality, string $sharpen, ?string $typeName = null): array
     {
-        [$doc, $type] = $this->target($id);
+        [$doc, $type] = $this->target($id, $typeName);
         $who = 'dms-adjust-preview:' . $this->authz->current()->userId;
         if (!$this->throttle->allow($who, $this->previewLimit, $this->previewWindow)) {
             throw new ImageAdjustRefused('Zu viele Vorschauen in kurzer Zeit. Bitte einen Moment warten.', ImageAdjustRefused::THROTTLED);
@@ -244,9 +248,9 @@ final class ImageAdjustService
      * @throws NotFoundException|ImageAdjustRefused|\Z77\Module\Dms\Images\ComputationBusy
      * @throws ImagingException|\RuntimeException the computation failed (nothing written)
      */
-    public function apply(int $id, ?array $crop, string $format, string $quality, string $sharpen, string $seenAt, ?int $by): Document
+    public function apply(int $id, ?array $crop, string $format, string $quality, string $sharpen, string $seenAt, ?int $by, ?string $typeName = null): Document
     {
-        [$doc, $type] = $this->target($id);
+        [$doc, $type] = $this->target($id, $typeName);
         [$rect, $choice] = $this->validated($doc, $type, $crop, $format, $quality, $sharpen);
 
         $doc = $this->save->underImageLock(function () use ($id, $type, $rect, $choice, $seenAt, $by): Document {
@@ -268,32 +272,45 @@ final class ImageAdjustService
     }
 
     /**
-     * The document and its effective image type, gated on `manage`.
+     * The document and the image type it is computed as, gated on `manage`.
      *
+     * @param string|null $typeName the type the person chose; must be one the folder allows
      * @return array{0: Document, 1: ImageProfile}
-     * @throws NotFoundException
+     * @throws NotFoundException|ImageAdjustRefused
      */
-    private function target(int $id): array
+    private function target(int $id, ?string $typeName = null): array
     {
         $this->authz->require('document', $id, 'manage');
-        $doc  = $this->docs->get($id);
-        $type = $doc !== null ? $this->typeOf($doc) : null;
-        if ($doc === null || $type === null) {
+        $doc   = $this->docs->get($id);
+        $types = $doc !== null ? $this->typesOf($doc) : [];
+        if ($types === []) {
             throw new NotFoundException('No adjustable image.');
         }
+        $type = $typeName === null
+            ? $this->save->folderRules()->of($doc->getFolderId())->imageProfileFor($doc)
+            : $types[$typeName] ?? throw new ImageAdjustRefused('Diesen Bildtyp gibt es in diesem Ordner nicht. Bitte den Dialog neu laden.');
 
         return [$doc, $type];
     }
 
-    private function typeOf(Document $doc): ?ImageProfile
+    /**
+     * The image types the picture may be computed as: those of its folder's list; without a list the
+     * partition's `default` where that is one. [] = «Bild anpassen» is not offered.
+     *
+     * @return array<string, ImageProfile> by name
+     */
+    private function typesOf(Document $doc): array
     {
         if ($doc->getKind() !== DocumentKind::Image->value || $doc->isDeleted() || $doc->showOriginal()
             || !ImageTypeRenderer::isEligibleMime($doc->getMimeType()) || $doc->getWidth() === null || $doc->getHeight() === null) {
-            return null;
+            return [];
         }
-        $type = $this->save->effectiveProfile($doc->getFolderId());
+        $rule = $this->save->folderRules()->of($doc->getFolderId());
+        if ($rule->list !== null) {
+            return $rule->list->imageTypes;
+        }
 
-        return $type !== null && $type->isImageType() ? $type : null;
+        return $rule->profile?->isImageType() ? [$rule->profile->name => $rule->profile] : [];
     }
 
     /**
@@ -414,14 +431,9 @@ final class ImageAdjustService
     /** The type's largest size: what the comparison shows at 100 %. @return array{w: int, h: ?int} */
     private function targetSize(ImageProfile $type): array
     {
-        $largest = null;
-        foreach ($type->variants as $spec) {
-            if ($largest === null || $spec->width > $largest->width) {
-                $largest = $spec;
-            }
-        }
+        $largest = $type->largest();
 
-        return $largest instanceof VariantSpec ? ['w' => $largest->width, 'h' => $largest->height] : ['w' => 0, 'h' => null];
+        return $largest !== null ? ['w' => $largest->width, 'h' => $largest->height] : ['w' => 0, 'h' => null];
     }
 
     /** @return array{path: string, orientation: int, width: int, height: int} @throws ImageAdjustRefused */

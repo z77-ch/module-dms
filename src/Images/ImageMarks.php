@@ -6,7 +6,7 @@ use Z77\Module\Dms\Entities\Document;
 
 /**
  * The marks of an image-type document in the Drive (DMS-IMAGE-OUT-001, image-tool-bauplan §7) —
- * DERIVED on display from the document and its folder's effective profile, never stored: a
+ * DERIVED on display from the document and what its folder says now, never stored: a
  * recompute that fixes the cause makes the mark go.
  *
  *  - «Ausschnitt automatisch» — the normal upload cropped a differing aspect from the centre
@@ -15,13 +15,13 @@ use Z77\Module\Dms\Entities\Document;
  *    (`image.colour` false, only then — §15 Q5);
  *  - «Kleiner als Bildtyp» — a variant narrower than its configured size (the source or the crop
  *    is smaller; never enlarged, §15 Q1);
- *  - «Bildtyp des Ordners geändert» — the document's `profile` is not the effective profile of
- *    its folder any more (moved, a folder moved, the folder's profile changed — §15 Q3);
+ *  - «Typ passt nicht zum Ordner» — the document's type is not in its folder's list any more, or
+ *    not yet computed (moved, restored, the config changed — §15 Q3, folder-key-bauplan §3.3);
  *  - «Fassungen fehlen» — a configured size of the type has no row (the computation failed, was
  *    busy, or waits for the person's adjustment).
  *
  * A document without an `image` record carries a mark only when it is an eligible picture in an
- * image-type folder whose profile it does not record yet (a recompute after a move did not run).
+ * folder that gives it an image type it does not record yet (a recompute after a move did not run).
  */
 final class ImageMarks
 {
@@ -36,13 +36,13 @@ final class ImageMarks
         self::AUTO_CROP    => 'Ausschnitt automatisch',
         self::COLOUR       => 'Farben nicht umgerechnet',
         self::SMALLER      => 'Kleiner als Bildtyp',
-        self::TYPE_CHANGED => 'Bildtyp des Ordners geändert',
+        self::TYPE_CHANGED => 'Typ passt nicht zum Ordner',
         self::MISSING      => 'Fassungen fehlen',
     ];
 
     /**
-     * @param ImageProfile|null $effective the folder's effective profile as the save path resolves
-     *                                     it now ({@see \Z77\Module\Dms\Services\SaveService::effectiveProfile()})
+     * @param ImageProfile|null $effective the profile the folder gives this document now
+     *                                     ({@see \Z77\Module\Dms\Types\FolderRule::imageProfileFor()})
      * @return array<string, string> mark => label, in the order of {@see LABELS}
      */
     public static function of(Document $doc, ?ImageProfile $effective): array
@@ -63,7 +63,7 @@ final class ImageMarks
             return self::labels([self::TYPE_CHANGED]);
         }
         if (!$isType) {
-            return []; // the folder went back to a legacy profile and the rebuild made legacy variants
+            return []; // the folder lost its list and the rebuild made legacy variants
         }
 
         $marks    = [];

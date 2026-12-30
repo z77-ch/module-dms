@@ -1,0 +1,43 @@
+/* `.dms-video` — «Video zuordnen» (DMS-VIDEO-TYPE-001, board «Videotyp Drive» V1, V2, owner
+   2026-12-29). In the host's popup, outside `.dms`: fields, badges, buttons and tabs are the host's
+   (`.be-*`), the mat, the panel and the slider are those of «Bild anpassen» (`.dms-adjust__*`). Its own
+   is the stage: the film or poster of a file, whole, in the file's own proportions (`--video-w` /
+   `--video-h`). */
+
+.dms-video__form {
+    width:     min(58rem, 92vw);
+    max-width: 100%;
+}
+.dms-video [hidden] { display: none; }
+
+.dms-video__line { margin: 0 0 .5rem; }
+.dms-video__state {
+    display:     flex;
+    flex-wrap:   wrap;
+    align-items: baseline;
+    gap:         .15rem .5rem;
+    margin:      .15rem 0 0;
+}
+
+.dms-video__stage {
+    position:     relative;
+    overflow:     hidden;
+    height:       120px;
+    max-width:    100%;
+    aspect-ratio: var(--video-w) / var(--video-h);
+    background:   #e2e2e2;
+    font-size:    var(--font-size-sm, .8125rem);
+}
+.dms-video__stage--large {
+    width:  min(100%, calc(420px * var(--video-w) / var(--video-h)));
+    height: auto;
+}
+.dms-video__stage img,
+.dms-video__stage video {
+    display:    block;
+    width:      100%;
+    height:     100%;
+    object-fit: contain;
+}
+
+.dms-video__tabs { margin-top: .75rem; }

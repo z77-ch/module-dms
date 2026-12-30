@@ -19,6 +19,7 @@
 <section data-help-field="name">
 <h3>Ordnername</h3>
 <p>Der Name im Ordnerbaum. Er ist auch Teil der Web-Adresse (<code>/media/…</code>) der öffentlichen Dateien darin: ein umbenannter Ordner ändert diese Adressen. Gesperrt ist der Name beim Drive selbst, bei Bereichen, die ein Modul angelegt hat, und bei einem Bereich, wenn du nicht Super-User bist.</p>
+<p>Welche Bild- und Videotypen ein Ordner nimmt, hängt an seinem Weg im Baum. Darum weist die Ablage einen neuen Namen ab, wenn der Ordner oder einer darunter dadurch andere Typen bekäme und Dateien darin liegen; die Meldung nennt den Ordner und eine Datei. Dasselbe gilt beim Verschieben eines Ordners. Frei sind leere Ordner und jede Änderung, bei der die Typen gleich bleiben. Dateien im Papierkorb zählen nicht.</p>
 </section>
 
 <section data-help-field="display_name">
@@ -28,12 +29,13 @@
 
 <section data-help-field="key">
 <h3>Key</h3>
-<p>Nur für den Super-User, nur bei einem von Hand angelegten Bereich: eine stabile Adresse (nur Kleinbuchstaben, Ziffern und Bindestrich, eindeutig), über die ein Modul oder ein Navigationseintrag den Drive direkt in diesem Bereich öffnet. Leer = kein Key. Bereiche eines Moduls haben einen festen Key (Modul-Adresse); er steht dann nur zur Ansicht da.</p>
+<p>Nur für den Super-User, nur bei einem von Hand angelegten Bereich: eine stabile Adresse (nur Kleinbuchstaben, Ziffern und Bindestrich, eindeutig), über die ein Modul oder ein Navigationseintrag den Drive direkt in diesem Bereich öffnet. Leer = kein Key. Bereiche eines Moduls haben einen festen Key (Modul-Adresse); er steht dann nur zur Ansicht da. Die Konfiguration der Bild- und Videotypen nennt den Bereich bei seinem Key (ohne Key bei seinem Namen): Ein neuer Key wird abgewiesen, wenn ein Ordner mit Dateien dadurch andere Typen bekäme.</p>
 </section>
 
 <section data-help-field="profile">
-<h3>Bildprofil</h3>
-<p>Welche Bildgrössen beim Hochladen in diesen Ordner erstellt werden (z.B. für Slider, Galerie, Vorschaubild). Gilt auch für die Unterordner, solange sie kein eigenes Profil haben. «Geerbt / keines» nimmt das Profil des Ordners darüber, sonst das Profil «default» des Bereichs (falls definiert), sonst nur die Standard-Grössen. Die Profile legt der Entwickler pro Bereich fest; das Feld erscheint nur, wenn es welche gibt. Ein geändertes Profil gilt nur für neue Uploads; schon vorhandene Bilder bleiben, wie sie sind.</p>
+<h3>Dieser Ordner nimmt, Bildprofil</h3>
+<p>Steht im Dialog <strong>Dieser Ordner nimmt: …</strong>, hat der Entwickler dem Ordner in der Konfiguration Bild- oder Videotypen gegeben; dahinter steht der Weg, für den die Zeile gilt (<code>*</code> = ein beliebiger Ordner). Das lässt sich hier nur ansehen, nicht ändern. Der Ordner nimmt dann nur Dateien dieser Typen, und das Feld «Bildprofil» fehlt.</p>
+<p><strong>Bildprofil</strong> gibt es in den übrigen Ordnern: welche Bildgrössen beim Hochladen in diesen Ordner erstellt werden (z.B. für Slider, Galerie, Vorschaubild). Gilt auch für die Unterordner, solange sie kein eigenes Profil haben. «Geerbt / keines» nimmt das Profil des Ordners darüber, sonst das Profil «default» des Bereichs (falls definiert), sonst nur die Standard-Grössen. Die Profile legt der Entwickler pro Bereich fest; das Feld erscheint nur, wenn es welche gibt. Ein geändertes Profil gilt nur für neue Uploads; schon vorhandene Bilder bleiben, wie sie sind.</p>
 </section>
 
 <h3>Bildtexte</h3>

@@ -366,28 +366,44 @@
 
     /* ── image types: upload target, «Neu rechnen» (DMS-IMAGE-OUT-001 stage 5) ──
      *
-     * Upload: each folder option of an image-type folder carries its line (`data-dms-image-type`,
-     * server-built). A change of the target shows «Bildtyp: …», offers «Bilder einzeln anpassen»
-     * and hides «Originalbild unverändert ausliefern» — or the reverse. Only the look follows: the
-     * server reads the folder's type again for every file and ignores what does not apply (Rule 7).
+     * Upload: a folder option carries the lines of every type the folder takes (`data-dms-image-type`,
+     * `data-dms-video-type`, JSON lists, server-built). A change of the target shows «Bildtyp: …» and
+     * «Videotyp: …», offers «Bilder einzeln anpassen» with an image type and «Originalbild unverändert
+     * ausliefern» only without any type. Only the look follows: the server reads the folder's types
+     * again for every file and ignores what does not apply (Rule 7).
      */
+    function typeLines(option, kind) {
+        var lines;
+        try { lines = JSON.parse((option && option.getAttribute('data-dms-' + kind + '-type')) || '[]'); } catch (e) { lines = []; }
+        return Array.isArray(lines) ? lines : [];
+    }
+
+    function showTypeLines(form, kind, one, many, lines) {
+        var hint = form.querySelector('[data-dms-' + kind + '-type-hint]');
+        var text = form.querySelector('[data-dms-' + kind + '-type-text]');
+        if (!hint || !text) return;
+        text.textContent = lines.join(', ');
+        hint.firstChild.nodeValue = (lines.length > 1 ? many : one) + ': ';
+        hint.hidden = lines.length === 0;
+    }
+
     document.addEventListener('change', function (e) {
         var select = e.target;
         if (!select || select.id !== 'dms-upload-folder') return;
         var form = select.closest('form');
         if (!form) return;
         var option = select.options[select.selectedIndex];
-        var type   = option ? option.getAttribute('data-dms-image-type') : null;
-        var hint   = form.querySelector('[data-dms-image-type-hint]');
-        var text   = form.querySelector('[data-dms-image-type-text]');
+        var images = typeLines(option, 'image');
+        var videos = typeLines(option, 'video');
+        var noAdjust = images.length === 0, noOrig = images.length + videos.length > 0;
         var adjust = form.querySelector('[data-dms-upload-adjust]');
         var orig   = form.querySelector('[data-dms-upload-original]');
-        if (text) text.textContent = type || '';
-        if (hint) hint.hidden = !type;
-        if (adjust) adjust.hidden = !type;
-        if (orig) orig.hidden = !!type;
+        showTypeLines(form, 'image', 'Bildtyp', 'Bildtypen', images);
+        showTypeLines(form, 'video', 'Videotyp', 'Videotypen', videos);
+        if (adjust) adjust.hidden = noAdjust;
+        if (orig) orig.hidden = noOrig;
         // A hidden switch sends nothing: the upload reads checked boxes only.
-        [[adjust, !type], [orig, !!type]].forEach(function (pair) {
+        [[adjust, noAdjust], [orig, noOrig]].forEach(function (pair) {
             var box = pair[0] && pair[0].querySelector('input[type=checkbox]');
             if (box && pair[1]) box.checked = false;
         });

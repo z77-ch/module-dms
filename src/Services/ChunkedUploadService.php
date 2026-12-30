@@ -5,6 +5,12 @@ namespace Z77\Module\Dms\Services;
 use Z77\Core\DI;
 use Z77\Module\Dms\Entities\Document;
 use Z77\Module\Dms\Images\UploadTypes;
+use Z77\Module\Dms\Types\FolderRules;
+use Z77\Module\Dms\Types\FolderTypeList;
+use Z77\Module\Dms\Videos\Mp4Probe;
+use Z77\Module\Dms\Videos\VideoFile;
+use Z77\Module\Dms\Videos\VideoInfo;
+use Z77\Module\Dms\Videos\VideoType;
 use Z77\Shared\Upload\UploadPolicy;
 use Z77\Shared\ValueObjects\UploadedFile;
 
@@ -20,6 +26,15 @@ use Z77\Shared\ValueObjects\UploadedFile;
  *   status(uploadId)             → received   resume after a disconnect
  *   finish(uploadId)             → Document   THE upload pipeline ({@see UploadService::saveAssembled})
  *   abort(uploadId)                           the owner gives up
+ *
+ * A folder with a video type (DMS-VIDEO-TYPE-001) ends an upload differently — nothing is stored
+ * before the person has assigned the files:
+ *
+ *   stage(uploadId)              → facts      complete, hashed, probed; the file WAITS here
+ *   frame(uploadId, jpeg)                     the frame for its poster, beside it
+ *   staged(uploadIds)            → files      what the window shows
+ *   withStaged(uploadIds, fn)    → result     fn takes the files over, then the uploads are gone
+ *
  *   cleanup(olderThan)           → count      abandoned uploads ({@see \Z77\Module\Dms\Jobs\ChunkCleanupJob})
  *
  * **Where the bytes wait.** `data/dms/chunks/<uploadId>/` — outside the web root, never
@@ -61,6 +76,7 @@ final class ChunkedUploadService
     private const ID              = '/^[a-f0-9]{32}$/';
     private const MANIFEST        = 'manifest.json';
     private const DATA            = 'data.bin';
+    private const FRAME           = 'frame.jpg';
 
     /** Disk head-room kept free beyond the bytes still expected — at begin and before every chunk. */
     private const DISK_RESERVE = 64 * 1024 * 1024;
@@ -79,6 +95,7 @@ final class ChunkedUploadService
      * @param int           $maxOpenPerOwner open uploads per identity; begin refuses one more (429)
      * @param \Closure|null $freeSpace       fn(string $dir): float|false — free bytes on the disk of
      *                                       `$dir`; null = `disk_free_space()` (the harness simulates a full disk)
+     * @param \Closure|null $folderTypes     fn(int $folderId): ?FolderTypeList — what the folder takes; null = no folder has a list
      */
     public function __construct(
         private string $baseDir,
@@ -90,6 +107,7 @@ final class ChunkedUploadService
         private \Closure $store,
         private int $maxOpenPerOwner = self::DEFAULT_MAX_OPEN_PER_OWNER,
         private ?\Closure $freeSpace = null,
+        private ?\Closure $folderTypes = null,
     ) {
         $this->baseDir = rtrim($baseDir, '/\\');
         if ($this->chunkBytes < 1) {
@@ -126,6 +144,8 @@ final class ChunkedUploadService
                 return UploadService::create()->saveAssembled($file, $folderId, $showOriginal, $createdBy, $overwrite, $poster, $adjustEach);
             },
             $open > 0 ? $open : self::DEFAULT_MAX_OPEN_PER_OWNER,
+            null,
+            static fn (int $folderId): ?FolderTypeList => FolderRules::create()->of($folderId)->list,
         );
     }
 
@@ -187,6 +207,10 @@ final class ChunkedUploadService
         }
         if (!UploadTypes::isStorable(strtolower(pathinfo($name, PATHINFO_EXTENSION)))) {
             throw new ChunkUploadException(t('dms.upload.noExtension'), 415);
+        }
+        $list = $this->typesOf($folderId);
+        if ($list !== null && !$list->takesName($name)) {
+            throw new ChunkUploadException($list->refusal(), 415);
         }
 
         $this->ensureBaseDir();
@@ -252,6 +276,10 @@ final class ChunkedUploadService
 
         return $this->withManifest($uploadId, function (array $m, \Closure $save, string $dir) use ($index, $chunk, $sha256): int {
             ($this->requireWrite)((int) $m['folderId']);
+            if (isset($m['video'])) {
+                // Hashed and probed: another byte now would make both a lie.
+                throw new ChunkUploadException('Diese Datei ist bereits vollständig geprüft.', 409);
+            }
 
             $chunks = (int) $m['chunks'];
             if ($index < 0 || $index >= $chunks) {
@@ -325,6 +353,12 @@ final class ChunkedUploadService
         ]);
     }
 
+    /** The folder an upload of the caller was begun for. @throws ChunkUploadException unknown, or another person's */
+    public function folderOf(string $uploadId): int
+    {
+        return $this->withManifest($uploadId, static fn (array $m): int => (int) $m['folderId']);
+    }
+
     /**
      * All chunks there → the data file goes through THE upload pipeline. The upload
      * directory is removed afterwards — on success AND on a refusal (type, duplicate, …) —
@@ -343,15 +377,7 @@ final class ChunkedUploadService
             function (array $m, \Closure $save, string $dir) use ($overwrite, $poster): array {
                 ($this->requireWrite)((int) $m['folderId']);
 
-                $missing = (int) $m['chunks'] - count((array) $m['received']);
-                if ($missing > 0) {
-                    throw new ChunkUploadException(t('dms.upload.incomplete', ['missing' => $missing]), 409);
-                }
-                $data = $dir . '/' . self::DATA;
-                clearstatcache(true, $data);
-                if (!is_file($data) || filesize($data) !== (int) $m['size']) {
-                    throw new ChunkUploadException(t('dms.upload.sizeMismatch'), 409);
-                }
+                $data = $this->completeData($m, $dir);
 
                 $file = new UploadedFile((string) $m['name'], $data, (int) $m['size']);
                 try {
@@ -373,6 +399,187 @@ final class ChunkedUploadService
         }
 
         return $doc;
+    }
+
+    /**
+     * The end of an upload into a folder with a video type: complete, hashed and probed, the file stays
+     * in the staging area until the person has assigned it ({@see VideoTypeService}). The server writes
+     * what it read into the manifest; no later request can name a dimension. Asking again answers the same.
+     * A file the probe refuses is removed at once: it fits no size whatever the person chooses.
+     *
+     * @return array{id: string, name: string, bytes: int, info: VideoInfo}
+     * @throws ChunkUploadException incomplete, no video type (any more), or the probe's reason (415)
+     */
+    public function stage(string $uploadId): array
+    {
+        $file = $this->withManifest($uploadId, function (array $m, \Closure $save, string $dir): VideoInfo {
+            ($this->requireWrite)((int) $m['folderId']);
+            if (($this->typesOf((int) $m['folderId'])?->videoTypes ?? []) === []) {
+                throw new ChunkUploadException('Dieser Ordner hat keinen Videotyp.', 409);
+            }
+            if (isset($m['video'])) {
+                return VideoInfo::fromFacts($m['video']['info']);
+            }
+            $data = $this->completeData($m, $dir);
+            $info = Mp4Probe::probe($data);
+            if ($info->isAccepted()) {
+                $sum = hash_file('sha256', $data);
+                if ($sum === false) {
+                    throw new \RuntimeException('ChunkedUploadService: cannot hash the data file.');
+                }
+                $m['video'] = ['sha256' => $sum, 'info' => $info->facts()];
+                $save($m);
+            }
+
+            return $info;
+        });
+        if (!$file->isAccepted()) {
+            $this->removeDir($this->baseDir . '/' . $uploadId);
+            throw new ChunkUploadException($file->message(), 415);
+        }
+
+        return $this->staged([$uploadId])[$uploadId];
+    }
+
+    /**
+     * The frame for the poster of a staged video, one request per frame: a JPEG by content with the
+     * video's aspect. A second one replaces the first. A refused frame leaves the video as it is.
+     *
+     * @throws ChunkUploadException not staged, or no usable frame
+     */
+    public function frame(string $uploadId, UploadedFile $frame): void
+    {
+        $this->withManifest($uploadId, function (array $m, \Closure $save, string $dir) use ($frame): void {
+            ($this->requireWrite)((int) $m['folderId']);
+            if (!isset($m['video'])) {
+                throw self::notStaged();
+            }
+            if (!$frame->isOk()) {
+                throw new ChunkUploadException('Das Poster ist nicht angekommen.', 400);
+            }
+            $refusal = VideoFile::frameRefusal(@getimagesize($frame->tmpPath), (int) $m['video']['info']['width'], (int) $m['video']['info']['height']);
+            if ($refusal !== null) {
+                throw new ChunkUploadException($refusal, 415);
+            }
+            clearstatcache(true, $frame->tmpPath);
+            $this->assertSpaceFor((int) filesize($frame->tmpPath));
+            if (!@copy($frame->tmpPath, $dir . '/' . self::FRAME)) {
+                throw new \RuntimeException("ChunkedUploadService: cannot write the frame in '{$dir}'.");
+            }
+            $save($m); // the last activity of this upload
+        });
+    }
+
+    /**
+     * What waits in the staging area, for the window. Nothing is taken.
+     *
+     * @param list<string> $uploadIds
+     * @return array<string, array{id: string, folderId: int, name: string, bytes: int, info: VideoInfo, frame: bool}> by upload id
+     * @throws ChunkUploadException an upload is unknown, another person's, or not staged
+     */
+    public function staged(array $uploadIds): array
+    {
+        $files = [];
+        foreach ($uploadIds as $uploadId) {
+            $files[$uploadId] = $this->withManifest($uploadId, static function (array $m, \Closure $save, string $dir) use ($uploadId): array {
+                if (!isset($m['video'])) {
+                    throw self::notStaged();
+                }
+
+                return [
+                    'id'       => $uploadId,
+                    'folderId' => (int) $m['folderId'],
+                    'name'     => (string) $m['name'],
+                    'bytes'    => (int) $m['size'],
+                    'info'     => VideoInfo::fromFacts($m['video']['info']),
+                    'frame'    => is_file($dir . '/' . self::FRAME),
+                ];
+            });
+        }
+
+        return $files;
+    }
+
+    /**
+     * Hand staged files to `$fn`, which takes them over by rename. All manifests are locked while it runs
+     * (in one order, so two requests cannot wait for each other); id, owner, `write` on the folder and
+     * the finished probe are checked for each first. When `$fn` returns, the uploads are gone; when it
+     * throws, they stay — a refusal costs the person no second upload.
+     *
+     * @template T
+     * @param list<string> $uploadIds
+     * @param \Closure(array<string, array{folderId: int, file: VideoFile}>): T $fn by upload id
+     * @return T
+     * @throws ChunkUploadException an upload is unknown, another person's, or not staged
+     */
+    public function withStaged(array $uploadIds, \Closure $fn): mixed
+    {
+        $ids = array_values(array_unique($uploadIds));
+        if (count($ids) > VideoType::MAX_SIZES) {
+            throw new ChunkUploadException('Zu viele Dateien für ein Video.', 400);
+        }
+        sort($ids, SORT_STRING);
+
+        $result = $this->lockStaged($ids, [], $fn);
+        foreach ($ids as $id) {
+            $this->removeDir($this->baseDir . '/' . $id);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<string> $ids still to lock
+     * @param array<string, array{folderId: int, file: VideoFile}> $files
+     */
+    private function lockStaged(array $ids, array $files, \Closure $fn): mixed
+    {
+        if ($ids === []) {
+            return $fn($files);
+        }
+        $id = array_shift($ids);
+
+        return $this->withManifest($id, function (array $m, \Closure $save, string $dir) use ($id, $ids, $files, $fn): mixed {
+            ($this->requireWrite)((int) $m['folderId']);
+            if (!isset($m['video'])) {
+                throw self::notStaged();
+            }
+            $data  = $this->completeData($m, $dir);
+            $frame = is_file($dir . '/' . self::FRAME) ? @file_get_contents($dir . '/' . self::FRAME) : false;
+
+            $files[$id] = [
+                'folderId' => (int) $m['folderId'],
+                'file'     => new VideoFile($data, (string) $m['name'], (int) $m['size'], (string) $m['video']['sha256'], VideoInfo::fromFacts($m['video']['info']), $frame === false ? null : $frame),
+            ];
+
+            return $this->lockStaged($ids, $files, $fn);
+        });
+    }
+
+    /** The data file of an upload that received everything. @throws ChunkUploadException */
+    private function completeData(array $m, string $dir): string
+    {
+        $missing = (int) $m['chunks'] - count((array) $m['received']);
+        if ($missing > 0) {
+            throw new ChunkUploadException(t('dms.upload.incomplete', ['missing' => $missing]), 409);
+        }
+        $data = $dir . '/' . self::DATA;
+        clearstatcache(true, $data);
+        if (!is_file($data) || filesize($data) !== (int) $m['size']) {
+            throw new ChunkUploadException(t('dms.upload.sizeMismatch'), 409);
+        }
+
+        return $data;
+    }
+
+    private function typesOf(int $folderId): ?FolderTypeList
+    {
+        return $this->folderTypes !== null ? ($this->folderTypes)($folderId) : null;
+    }
+
+    private static function notStaged(): ChunkUploadException
+    {
+        return new ChunkUploadException('Diese Datei ist noch nicht vollständig hochgeladen.', 409);
     }
 
     /** The owner gives up: the upload and its bytes are removed. */
@@ -520,7 +727,7 @@ final class ChunkedUploadService
         }
     }
 
-    /** The upload directory holds only flat files (manifest, data). */
+    /** The upload directory holds only flat files (manifest, data, frame). */
     private function removeDir(string $dir): void
     {
         if (!is_dir($dir)) {

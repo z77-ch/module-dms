@@ -46,7 +46,13 @@ $chunkAttr = $chunk !== null
           <?php if (($preview['imageOutput'] ?? null) !== null): ?>
           <span class="dms-preview__meta-key">Fassungen</span><span class="dms-preview__meta-value"><?= e($preview['imageOutput']) ?></span>
           <?php endif; ?>
-          <?php $web = array_merge(($preview['publicHint'] ?? null) !== null ? [$preview['publicHint']] : [], $preview['imageMarks'] ?? []); ?>
+          <?php if (($preview['videoType'] ?? null) !== null): /* a display video (DMS-VIDEO-TYPE-001, board 2026-12-29) */ ?>
+          <span class="dms-preview__meta-key">Videotyp</span><span class="dms-preview__meta-value"><?= e($preview['videoType']) ?></span>
+          <?php endif; ?>
+          <?php foreach ($preview['videoSizes'] ?? [] as $i => $size): ?>
+          <span class="dms-preview__meta-key"><?= $i === 0 ? 'Grössen' : '' ?></span><span class="dms-preview__meta-value"><?= e($size) ?></span>
+          <?php endforeach; ?>
+          <?php $web = array_merge(($preview['publicHint'] ?? null) !== null ? [$preview['publicHint']] : [], $preview['marks'] ?? []); ?>
           <?php if ($web !== []): /* ADR-016 addendum 2026-12-26; the image type marks, derived */ ?>
           <span class="dms-preview__meta-key">Web</span><span class="dms-preview__meta-value"><?= e(implode(' · ', $web)) ?></span>
           <?php endif; ?>
@@ -62,6 +68,9 @@ $chunkAttr = $chunk !== null
           <button type="button" class="dms-btn dms-btn--ghost" data-modal="<?= $base ?>/drive/edit?id=<?= (int)$preview['id'] ?>"><svg class="dms-icon"><use href="#i-edit"/></svg> Bearbeiten</button>
           <?php if (($preview['adjustUrl'] ?? null) !== null): /* image type, `manage` (stage 5) */ ?>
           <button type="button" class="dms-btn dms-btn--ghost" data-modal="<?= e($preview['adjustUrl']) ?>"><svg class="dms-icon"><use href="#i-image"/></svg> Bild anpassen …</button>
+          <?php endif; ?>
+          <?php if (($preview['videoUrl'] ?? null) !== null): /* a display video, `manage` */ ?>
+          <button type="button" class="dms-btn dms-btn--ghost" data-modal="<?= e($preview['videoUrl']) ?>"><svg class="dms-icon"><use href="#i-video"/></svg> Video anpassen …</button>
           <?php endif; ?>
           <button type="button" class="dms-btn dms-btn--ghost" data-modal="<?= $base ?>/drive/move?id=<?= (int)$preview['id'] ?>"><svg class="dms-icon"><use href="#i-move"/></svg> Verschieben</button>
           <button type="button" class="dms-btn dms-btn--ghost" data-modal="<?= $base ?>/drive/confirm-delete?id=<?= (int)$preview['id'] ?>"><svg class="dms-icon"><use href="#i-trash"/></svg> Löschen</button>

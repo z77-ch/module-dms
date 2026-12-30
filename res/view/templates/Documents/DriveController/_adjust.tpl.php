@@ -11,8 +11,11 @@
  *    as three selects whose first entry is «Vorgabe (…)» — what the type gives, stored as no
  *    deviation. «Übernehmen» computes and stores; «Ausschnitt ändern» goes back.
  *
+ * In a folder with several image types the panel of step 1 starts with the select «Bildtyp»: a change
+ * fetches the dialog again for that type, which opens on step 1 with its widest frame in the middle.
+ *
  * ONE form carries everything «Übernehmen» sends (the per-entity token, the stamp the dialog was
- * opened with, the queue, the four crop numbers and the three selects); `documents/image-adjust.js`
+ * opened with, the queue, the four crop numbers and the selects); `documents/image-adjust.js`
  * turns the numbers into the frame and asks the preview. Without the script the numbers and the
  * selects ARE the dialog and «Übernehmen» still works — the server checks every value (Rule 7).
  * Texts from the server only; the script writes with textContent.
@@ -40,7 +43,7 @@ if ($jpgOff && ($format === 'jpg' || ($format === '' && $def['format'] === 'jpg'
 }
 $resolved = $format !== '' ? $format : $def['format'];
 $quality  = $choice['quality'] !== null ? (string) $choice['quality'] : '';
-$step     = $a['inShape'] || $a['aspect'] === null ? 'preview' : 'crop';
+$step     = !$a['typeChosen'] && ($a['inShape'] || $a['aspect'] === null) ? 'preview' : 'crop';
 
 // «gross genug» / «zu klein»: the widest frame of the type's form against the largest size.
 $target  = $a['target'];
@@ -59,7 +62,8 @@ $config  = [
     'step'      => $step,
     'defaults'  => $def,
     'labels'    => ['format' => $formats, 'crop' => $title('Ausschnitt wählen'), 'preview' => $title('Vorschau')],
-    'urls'      => ['preview' => $a['previewUrl'], 'discard' => $a['discardUrl'], 'next' => $a['nextUrl']],
+    'urls'      => ['preview' => $a['previewUrl'], 'discard' => $a['discardUrl'], 'next' => $a['nextUrl'], 'type' => $a['typeUrl']],
+    'typeChosen' => $a['typeChosen'],
 ];
 ?>
 <div class="dms-adjust" data-dms-adjust data-step="<?= e($step) ?>">
@@ -83,6 +87,9 @@ $config  = [
     <div class="be-modal__body be-modal__body--blocks">
         <p class="be-list__cell--muted dms-adjust__file"><?= e($a['file']) ?></p>
         <p class="dms-adjust__verdict"><span class="badge badge--<?= $small ? 'warning' : 'success' ?>"><?= e($verdict) ?></span></p>
+        <?php if (($a['notice'] ?? null) !== null): // a protected picture taken over into a public folder (the media picker) ?>
+        <p class="be-form__hint be-form__hint--warn"><?= e($a['notice']) ?></p>
+        <?php endif; ?>
 
         <form id="<?= e($formId) ?>" class="dms-adjust__form" action="<?= e($a['applyUrl']) ?>" method="post" data-fetch-post="<?= e($a['applyUrl']) ?>" data-dirty="clean">
             <input type="hidden" name="id" value="<?= $id ?>">
@@ -108,6 +115,16 @@ $config  = [
                         </div>
                     </div>
                     <div class="dms-adjust__panel">
+                        <?php if ($a['typeOptions'] !== []): ?>
+                        <div class="be-form__field">
+                            <label for="<?= e($formId) ?>-type">Bildtyp</label>
+                            <select id="<?= e($formId) ?>-type" name="image_type" data-adjust-type data-help-key="adjust_type">
+                                <?php foreach ($a['typeOptions'] as $value => $label): ?>
+                                <option value="<?= e((string) $value) ?>"<?= (string) $value === $a['type']->name ? ' selected' : '' ?>><?= e($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <?php endif; ?>
                         <div class="be-form__field">
                             <label for="<?= e($formId) ?>-zoom">Motiv heranholen</label>
                             <input type="range" id="<?= e($formId) ?>-zoom" class="dms-adjust__range" data-adjust-zoom data-help-key="adjust_zoom" min="0" max="100" value="0">

@@ -27,6 +27,8 @@ use Z77\Shared\Mail\Message;
 use Z77\Module\Dms\Repositories\AccessControlEntryRepository;
 use Z77\Module\Dms\Repositories\DocumentRepository;
 use Z77\Module\Dms\Repositories\FolderRepository;
+use Z77\Module\Dms\Videos\VideoMarks;
+use Z77\Module\Dms\Videos\VideoSet;
 use Z77\Shared\Libraries\Convention\Naming;
 
 /**
@@ -83,12 +85,12 @@ final class DocumentService
     private ?GdImageProcessor $gd = null;
 
     /**
-     * The effective image profile per folder id, resolved once per instance for the marks
-     * ({@see imageMarks()}).
+     * What each folder says about its files, resolved once per instance for the marks
+     * ({@see imageMarks()}, {@see videoMarks()}).
      *
-     * @var array<int, \Z77\Module\Dms\Images\ImageProfile|null>
+     * @var array<int, \Z77\Module\Dms\Types\FolderRule>
      */
-    private array $effectiveProfiles = [];
+    private array $folderRules = [];
 
     public function __construct(
         private DocumentRepository $documents,
@@ -680,6 +682,31 @@ final class DocumentService
     }
 
     /**
+     * Makes the static copies of a display video right after its files changed, when the document is
+     * publicly delivered as it stands: the first copy of a film of several hundred MB belongs into the
+     * person's request, not into the first visitor's (video-type-bauplan §12). Best effort, as
+     * {@see ensurePublicOriginal()}; nothing for every other document. The Drive previews are not public
+     * content and wait for a hit.
+     */
+    public function ensurePublicVideo(Document $doc): void
+    {
+        try {
+            $set = VideoSet::of($doc);
+            if ($set === null || !$this->isPubliclyDelivered($doc)) {
+                return;
+            }
+            foreach ($set->files as $file) {
+                $this->materialize($doc, $file['variant'] ?? BlobStorage::ORIGINAL);
+                if ($file['poster'] !== null) {
+                    $this->materialize($doc, $file['poster']);
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[dms] static copies of video ' . (int) $doc->getId() . ': ' . $e->getMessage());
+        }
+    }
+
+    /**
      * For the Drive: is this image's original withheld from `/media` although its folder delivers
      * publicly? An image format without a public copy, or (with `$build`) a file the stripper
      * judged malformed. `$build` false checks the format only — a list of many rows makes no copy;
@@ -843,7 +870,7 @@ final class DocumentService
         return (is_array($meta) && !empty($meta['ext'])) ? (string) $meta['ext'] : $docExt;
     }
 
-    /** Best-effort MIME for a served image derivative, by extension; `$fallback` otherwise. */
+    /** Best-effort MIME for a served variant (an image derivative, a size of a display video), by extension; `$fallback` otherwise. */
     private static function mimeForExt(string $ext, string $fallback): string
     {
         return match (strtolower($ext)) {
@@ -852,6 +879,7 @@ final class DocumentService
             'webp'        => 'image/webp',
             'gif'         => 'image/gif',
             'avif'        => 'image/avif',
+            'mp4'         => 'video/mp4',
             default       => $fallback,
         };
     }
@@ -1201,34 +1229,6 @@ final class DocumentService
     }
 
     /**
-     * The effective image profile of a folder: its own `profile` if set, else the nearest
-     * ancestor folder's — the {@see effectiveFolderDeliveryMode} inheritance pattern,
-     * without a default (null = no assignment anywhere; the save path then falls back to
-     * the partition's `default` profile, {@see SaveService}). Display/consistency helper —
-     * the authoritative save-time resolution walks the chain itself (`SaveService`).
-     */
-    public function effectiveFolderProfile(Folder $folder): ?string
-    {
-        $own = $folder->getProfile();
-        if ($own !== null) {
-            return $own;
-        }
-
-        $index   = $this->folderIndex();
-        $current = $folder->getParentId() !== null ? ($index[$folder->getParentId()] ?? null) : null;
-        $guard   = Folder::MAX_CHAIN;
-        while ($current !== null && $guard-- > 0) {
-            if ($current->getProfile() !== null) {
-                return $current->getProfile();
-            }
-            $pid     = $current->getParentId();
-            $current = $pid !== null ? ($index[$pid] ?? null) : null;
-        }
-
-        return null;
-    }
-
-    /**
      * Resolve an effective delivery mode: own mode if set, else the nearest ancestor
      * folder's mode, else the default `protected`; a `sealed` anywhere in
      * `own + ancestors` caps the whole result to `sealed`. `$ancestorStartId` is where the
@@ -1277,6 +1277,7 @@ final class DocumentService
     {
         $doc = $this->saveService->saveGenerated($bytes, $req); // nothing materialized yet — lazy fill
         $this->ensurePublicOriginal($doc);                      // an image into a public folder: its public copy now
+        $this->ensurePublicVideo($doc);
 
         return $doc;
     }
@@ -1438,6 +1439,8 @@ final class DocumentService
     /**
      * Restore a soft-deleted document (clear `deletedAt`). Its original folder must still
      * exist — a document always lives in a folder (option A); a public one is re-materialized.
+     * The folder's list of types refuses nothing here: what lay there comes back, whatever the config
+     * says meanwhile (the marks tell).
      *
      * @throws NotFoundException   the document is unknown or not soft-deleted
      * @throws \RuntimeException    the original folder no longer exists
@@ -1500,13 +1503,17 @@ final class DocumentService
      * must not push it into a folder they cannot write to — RF-4a hardening). Out of a sealed
      * area only ADMIN / SUPER_USER ({@see assertMayLeaveSeal}).
      *
-     * An image moved into a folder of another image type (or out of one) is recomputed in the
-     * same request (§15 Q3). `$recompute` false leaves that to the caller — a move of several
+     * An image moved into a folder whose list does not have its type (or out of a list) is recomputed
+     * in the same request (§15 Q3). `$recompute` false leaves that to the caller — a move of several
      * documents recomputes one request per document ({@see recomputeImage()}); until then the
-     * document carries the mark «Bildtyp des Ordners geändert».
+     * document carries the mark «Typ passt nicht zum Ordner».
+     *
+     * A folder with a list takes only what the list takes ({@see SaveService::moveRefusal()}). A display
+     * video keeps its files and its type wherever it goes: nothing can be recomputed.
      *
      * @throws NotFoundException on an unknown document or target folder
-     * @throws \RuntimeException when a non-admin would take it out of a sealed area
+     * @throws \RuntimeException when a non-admin would take it out of a sealed area, or the target
+     *                           folder's list does not take the document
      */
     public function move(int $id, ?int $folderId, bool $recompute = true): void
     {
@@ -1532,12 +1539,16 @@ final class DocumentService
         $this->authz->require('folder', $folderId, 'write');
         $this->assertMayLeaveSeal($doc->getDeliveryMode(), $doc->getFolderId(), $folderId);
 
-        $this->invalidateMaterialized($doc); // at the OLD path — before the folder changes
         $from = $doc->getFolderId();
+        if ($from !== $folderId && ($refusal = $this->saveService->moveRefusal($doc, $folderId)) !== null) {
+            throw new \RuntimeException($refusal);
+        }
+
+        $this->invalidateMaterialized($doc); // at the OLD path — before the folder changes
         if ($from !== $folderId) {
             // The slug rule of an upload into the target (owner 2026-12-28, §15 Q8 addendum):
             // `foto` → `foto-2` when the name is taken there — regardless of the extension in
-            // an image-type folder. The address changes with the move anyway.
+            // a folder with a list. The address changes with the move anyway.
             $doc->setSlug($this->freeSlugIn($doc, $folderId));
         }
         $doc->setFolderId($folderId);
@@ -1550,7 +1561,7 @@ final class DocumentService
         }
         if ($recompute && $this->needsImageRecompute($doc)) {
             // One document moved into (or out of) an image type: recomputed AT ONCE, in this
-            // request (§15 Q3). Whatever fails stays marked «Bildtyp des Ordners geändert» and is
+            // request (§15 Q3). Whatever fails stays marked «Typ passt nicht zum Ordner» and is
             // recomputed by «Neu berechnen» or the rebuild; the move itself stands.
             try {
                 $this->recomputeDocument($doc);
@@ -1561,8 +1572,8 @@ final class DocumentService
     }
 
     /**
-     * After a folder moved (or another change that gives a subtree a new effective profile): in
-     * every folder of the subtree whose effective profile is an image type, a document whose slug
+     * After a folder moved: in every folder of the subtree where a slug is unique regardless of the
+     * extension ({@see \Z77\Module\Dms\Types\FolderRule::slugIgnoresExt()}), a document whose slug
      * an earlier document of that folder already has (any extension) gets the next free one, the
      * rule of an upload there (owner 2026-12-28, §15 Q8 addendum). The earlier document — by the
      * folder's order — keeps its address. Its static copies go before the slug changes.
@@ -1577,8 +1588,7 @@ final class DocumentService
             if (!$this->isInside((int) $id, $folderId, $index)) {
                 continue;
             }
-            $profile = $this->saveService->effectiveProfile((int) $id);
-            if (!($profile?->isImageType() ?? false)) {
+            if (!$this->saveService->folderRules()->of((int) $id)->slugIgnoresExt()) {
                 continue;
             }
             $docs  = $this->listByFolder((int) $id);
@@ -1607,13 +1617,13 @@ final class DocumentService
 
     /**
      * The slug a document gets when it moves into a folder: its own when that is free there, else
-     * the next free `<slug>-<n>` — among every live document of the folder in an image-type
-     * folder (each variant carries the type's format, so `foto.jpg` and `foto.png` would share
-     * one address), among those of its extension elsewhere (as {@see SaveService} at upload).
+     * the next free `<slug>-<n>` — among every live document of the folder where the extension does not
+     * count ({@see \Z77\Module\Dms\Types\FolderRule::slugIgnoresExt()}), among those of its extension
+     * elsewhere (as {@see SaveService} at upload).
      */
     private function freeSlugIn(Document $doc, int $folderId): string
     {
-        $anyExt = $this->saveService->effectiveProfile($folderId)?->isImageType() ?? false;
+        $anyExt = $this->saveService->folderRules()->of($folderId)->slugIgnoresExt();
         $taken  = [];
         foreach ($this->listByFolder($folderId) as $sibling) {
             if ($sibling->getId() !== $doc->getId() && ($anyExt || $sibling->getExt() === $doc->getExt())) {
@@ -1683,8 +1693,8 @@ final class DocumentService
 
     /**
      * The marks of an image-type document for the Drive ({@see ImageMarks}), derived against the
-     * effective profile of its folder now. The profile is resolved once per folder and instance —
-     * a list of many rows asks per row.
+     * type its folder gives it now. The folder is resolved once per instance — a list of many
+     * rows asks per row.
      *
      * @return array<string, string> mark => German label
      */
@@ -1693,17 +1703,44 @@ final class DocumentService
         if ($doc->getKind() !== DocumentKind::Image->value) {
             return [];
         }
-        $folderId = (int) $doc->getFolderId();
-        if (!array_key_exists($folderId, $this->effectiveProfiles)) {
-            $this->effectiveProfiles[$folderId] = $this->saveService->effectiveProfile($doc->getFolderId());
-        }
 
-        return ImageMarks::of($doc, $this->effectiveProfiles[$folderId]);
+        return ImageMarks::of($doc, $this->folderRuleOf($doc)->imageProfileFor($doc));
+    }
+
+    /**
+     * The marks of a display video for the Drive ({@see VideoMarks}), derived against the list of its
+     * folder now; empty for every other document.
+     *
+     * @return array<string, string> mark => German label
+     */
+    public function videoMarks(Document $doc): array
+    {
+        return $doc->isDisplayVideo() ? VideoMarks::of($doc, $this->folderRuleOf($doc)->videoTypeFor($doc)) : [];
+    }
+
+    private function folderRuleOf(Document $doc): \Z77\Module\Dms\Types\FolderRule
+    {
+        return $this->folderRules[(int) $doc->getFolderId()] ??= $this->saveService->folderRules()->of($doc->getFolderId());
+    }
+
+    /**
+     * Whether a folder may be renamed, moved or (a partition) get another key: no folder of its subtree
+     * that holds documents gets another list of types by it ({@see \Z77\Module\Dms\Types\FolderRules::changeRefusal()}).
+     * Asked by {@see FolderService::rename()}, {@see FolderService::move()} and {@see FolderService::setKey()}.
+     *
+     * @param Folder $changed the folder as it would be afterwards
+     * @throws FolderChangeRefused the reason, naming the folder and one document
+     */
+    public function assertFolderMayChange(Folder $changed): void
+    {
+        if (($refusal = $this->saveService->folderRules()->changeRefusal($changed)) !== null) {
+            throw new FolderChangeRefused($refusal);
+        }
     }
 
     /**
      * Whether «Neu rechnen» applies to a document (stage 5): its variants no longer follow its
-     * folder ({@see needsImageRecompute()}, «Bildtyp des Ordners geändert») or sizes of its type
+     * folder ({@see needsImageRecompute()}, «Typ passt nicht zum Ordner») or sizes of its type
      * are missing («Fassungen fehlen»), and the person may `manage` it. The Drive's progress loop
      * and its waiting bar are built from this.
      */
@@ -1738,23 +1775,27 @@ final class DocumentService
 
     /**
      * Whether a document's variants no longer follow its folder: an image whose recorded profile
-     * is not the folder's effective one, where either side is an image type (a move between two
-     * legacy profiles keeps its variants, as before).
+     * is not the one the folder gives it, where either side is an image type (a move between two
+     * legacy profiles keeps its variants, as before). Never where the list takes no picture at all:
+     * one that lies there anyway keeps its sizes instead of being recomputed to the Drive's ladder.
      */
     private function needsImageRecompute(Document $doc): bool
     {
         if ($doc->getKind() !== DocumentKind::Image->value) {
             return false;
         }
-        $effective = $this->saveService->effectiveProfile($doc->getFolderId());
+        $rule    = $this->saveService->folderRules()->of($doc->getFolderId());
+        $profile = $rule->imageProfileFor($doc);
 
-        return $doc->getProfile() !== $effective?->name && (($effective?->isImageType() ?? false) || $doc->getImage() !== []);
+        return $doc->getProfile() !== $profile?->name
+            && (($profile?->isImageType() ?? false) || $doc->getImage() !== [])
+            && ($rule->list === null || $rule->list->imageTypes !== []);
     }
 
     /** @return array{status: string, reason: string} */
     private function recomputeDocument(Document $doc): array
     {
-        unset($this->effectiveProfiles[(int) $doc->getFolderId()]);
+        unset($this->folderRules[(int) $doc->getFolderId()]);
         $row = $this->saveService->rebuildVariants($doc, true, fn (Document $d) => $this->invalidateMaterialized($d));
 
         return ['status' => $row['status'], 'reason' => $row['reason']];

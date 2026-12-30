@@ -46,6 +46,9 @@ final class ImageProfile
     /** Reserved config key: an image type's quality deviation per lossy format. */
     private const KEY_QUALITY = 'quality';
 
+    /** Reserved config key: what a person reads instead of the name; a string, an array is a size of that name. */
+    private const KEY_LABEL = 'label';
+
     /** Tolerance of the shared aspect of an image type's sizes with `h` (relative). */
     private const ASPECT_TOLERANCE = 0.01;
 
@@ -54,6 +57,7 @@ final class ImageProfile
      * @param string|null        $format      output format of an image type; null = legacy profile
      * @param array<string, int> $quality     image type only: quality deviation per lossy format
      * @param string|null        $sharpenStep image type only: sharpening deviation; null = level 1
+     * @param string|null        $label       what a person reads ({@see label()}); null = derived from the name
      */
     public function __construct(
         public readonly string $name,
@@ -63,7 +67,11 @@ final class ImageProfile
         public readonly ?string $format = null,
         public readonly array $quality = [],
         public readonly ?string $sharpenStep = null,
+        private readonly ?string $label = null,
     ) {
+        if ($label !== null && trim($label) === '') {
+            throw new \InvalidArgumentException("ImageProfile '{$name}': 'label' must not be empty.");
+        }
         if ($variants === [] && !$preserveOriginal) {
             throw new \InvalidArgumentException(
                 "ImageProfile '{$name}': has no variants and does not preserve the original — it would generate nothing."
@@ -84,17 +92,22 @@ final class ImageProfile
      * Build a profile from its config block, e.g.
      * `fromConfig('slider', ['mobile' => ['w' => 768], 'desktop' => ['w' => 1920], 'preserveOriginal' => true])`
      * or, an image type, `fromConfig('tile', ['format' => 'webp', 'sharpen' => 'strong', 't550' => ['w' => 550, 'h' => 800]])`.
-     * The reserved keys `preserveOriginal`, `sharpen`, `format` and `quality` are separated from
+     * The reserved keys `preserveOriginal`, `sharpen`, `format`, `quality` and `label` are separated from
      * the variant entries; null reads as «not set». Without `format`, `sharpen` must be a real
      * boolean: `'no'` or `0` throws instead of being read as some truth value; with `format` it
      * must be a step name.
      */
     public static function fromConfig(string $name, array $cfg): self
     {
+        $label = null;
+        if (is_string($cfg[self::KEY_LABEL] ?? null)) {
+            $label = $cfg[self::KEY_LABEL];
+            unset($cfg[self::KEY_LABEL]);
+        }
         $format = $cfg[self::KEY_FORMAT] ?? null;
         unset($cfg[self::KEY_FORMAT]);
         if ($format !== null) {
-            return self::imageTypeFromConfig($name, $format, $cfg);
+            return self::imageTypeFromConfig($name, $format, $cfg, $label);
         }
         if (isset($cfg[self::KEY_QUALITY])) {
             throw new \InvalidArgumentException(
@@ -125,7 +138,46 @@ final class ImageProfile
             $variants[$variantName] = VariantSpec::fromConfig((string) $variantName, $variantCfg, $sharpen);
         }
 
-        return new self($name, $variants, $preserveOriginal, $sharpen);
+        return new self($name, $variants, $preserveOriginal, $sharpen, label: $label);
+    }
+
+    /** What a person reads: the config's `label`, else the name as words («kachel-hoch» → «Kachel hoch»). */
+    public function label(): string
+    {
+        return $this->label ?? self::labelOf($this->name);
+    }
+
+    /** A type's name as words, for a type without a `label` — image and video types alike. */
+    public static function labelOf(string $name): string
+    {
+        $words = str_replace(['-', '_'], ' ', $name);
+
+        return mb_strtoupper(mb_substr($words, 0, 1)) . mb_substr($words, 1);
+    }
+
+    /** The widest size — what a picture has to give; null only for a profile without sizes. */
+    public function largest(): ?VariantSpec
+    {
+        $largest = null;
+        foreach ($this->variants as $spec) {
+            if ($largest === null || $spec->width > $largest->width) {
+                $largest = $spec;
+            }
+        }
+
+        return $largest;
+    }
+
+    /**
+     * Whether a picture (display orientation) fills the largest size without enlarging: the widest
+     * frame of the type's aspect inside it is wide enough — the verdict of «Bild anpassen».
+     */
+    public function fits(int $width, int $height): bool
+    {
+        $aspect = $this->aspect();
+        $widest = $aspect !== null ? min($width, (int) floor($height * $aspect + 1e-6)) : $width;
+
+        return $widest >= ($this->largest()?->width ?? 0);
     }
 
     /** Whether this profile is an image type (it names an output format). */
@@ -170,7 +222,7 @@ final class ImageProfile
      * A size with `h` is cropped to the type's aspect, so it gets `fit` `cover` unless the
      * config names another `fit` — which the constructor then refuses.
      */
-    private static function imageTypeFromConfig(string $name, mixed $format, array $cfg): self
+    private static function imageTypeFromConfig(string $name, mixed $format, array $cfg, ?string $label): self
     {
         $where = "ImageProfile '{$name}'";
         if (!ImageOutputSettings::isFormat($format)) {
@@ -212,7 +264,7 @@ final class ImageProfile
             $variants[$variantName] = VariantSpec::fromConfig((string) $variantName, $variantCfg);
         }
 
-        return new self($name, $variants, format: $format, quality: $quality, sharpenStep: $sharpenStep);
+        return new self($name, $variants, format: $format, quality: $quality, sharpenStep: $sharpenStep, label: $label);
     }
 
     /**

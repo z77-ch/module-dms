@@ -42,13 +42,17 @@ use Z77\Core\DI,
  *                      → {ok:false, status:"duplicate", data:{message}, error}   (200, identical bytes there)
  *                      → {ok:false, status:"conflict",  data:{message}, error}   (409, upload kept —
  *                        finish again with overwrite=1, no bytes re-sent)
+ *   POST chunk-stage   upload_id — the end of a file for a VIDEO TYPE instead of chunk-finish: checked,
+ *                      nothing stored, it waits for the window «Video zuordnen» ({@see VideoAssignTrait})
+ *                      → {ok:true,  status:"success",   data:{id:<upload_id>, name}, commands?}; may be repeated
  *   POST chunk-abort   upload_id → {ok:true}
  *
  *   Any refusal: {ok:false, status:"error", error:"<German message>", data:{message}} with
  *   400 / 403 / 404 / 409 / 413 / 415 / 429 / 500 / 507 — never a stack trace.
  *
  * A host may add envelope commands to a successful finish by overriding
- * {@see chunkUploadCommands()} (the Drive refreshes its panes and closes the modal).
+ * {@see chunkUploadCommands()} (the Drive refreshes its panes and closes the modal), and to a staged
+ * video by overriding {@see chunkStageCommands()} (the Drive opens the window).
  *
  * The using class MUST provide `json()` (AbstractBaseController).
  */
@@ -60,59 +64,29 @@ trait ChunkedUploadTrait
         return $this->chunkAnswer(function (): array {
             $request  = DI::getRequest();
             $folderId = (int) $request->getPostParameter('folder_id');
-            $size     = (string) $request->getPostParameter('size');
             if ($folderId <= 0) {
                 throw new ChunkUploadException(t('dms.upload.chooseFolder'), 400);
             }
-            if (!ctype_digit($size) || strlen($size) > 18) {
-                throw new ChunkUploadException(t('dms.upload.invalidSize'), 400);
-            }
 
-            $service  = ChunkedUploadService::create();
-            $uploadId = $service->begin(
+            return $this->chunkBegin(
                 $folderId,
-                (string) $request->getPostParameter('name'),
-                (int) $size,
                 (bool) $request->getPostParameter('overwrite'),
                 (bool) $request->getPostParameter('show_original'),
                 (bool) $request->getPostParameter('adjust_each'), // «Bilder einzeln anpassen» (stage 5)
             );
-
-            return ['ok' => true, 'uploadId' => $uploadId, 'chunkBytes' => $service->chunkBytes()];
         });
     }
 
     #[Fetch, HttpMethod('POST')]
     protected function chunkAppendAction(): JsonResponse
     {
-        return $this->chunkAnswer(function (): array {
-            $request = DI::getRequest();
-            $index   = (string) $request->getPostParameter('index');
-            $chunk   = $request->getUploadedFile('chunk');
-            if (!ctype_digit($index) || strlen($index) > 9) {
-                throw new ChunkUploadException(t('dms.upload.invalidIndex'), 400);
-            }
-            if ($chunk === null || !$chunk->isOk()) {
-                throw new ChunkUploadException(t('dms.upload.chunkMissing'), 400);
-            }
-
-            $received = ChunkedUploadService::create()->append(
-                $this->chunkUploadId(),
-                (int) $index,
-                $chunk,
-                (string) $request->getPostParameter('sha256'), // the browser's hash of this chunk
-            );
-
-            return ['ok' => true, 'received' => $received];
-        });
+        return $this->chunkAnswer($this->chunkAppend(...));
     }
 
     #[Fetch]
     protected function chunkStatusAction(): JsonResponse
     {
-        return $this->chunkAnswer(function (): array {
-            return ['ok' => true] + ChunkedUploadService::create()->status($this->chunkUploadId());
-        });
+        return $this->chunkAnswer($this->chunkStatus(...));
     }
 
     #[Fetch, HttpMethod('POST')]
@@ -143,13 +117,77 @@ trait ChunkedUploadTrait
     }
 
     #[Fetch, HttpMethod('POST')]
+    protected function chunkStageAction(): JsonResponse
+    {
+        return $this->chunkAnswer(fn (): array => $this->chunkStage($this->chunkStageCommands(...)));
+    }
+
+    #[Fetch, HttpMethod('POST')]
     protected function chunkAbortAction(): JsonResponse
     {
-        return $this->chunkAnswer(function (): array {
-            ChunkedUploadService::create()->abort($this->chunkUploadId());
+        return $this->chunkAnswer($this->chunkAbort(...));
+    }
 
-            return ['ok' => true];
-        });
+    // The work behind the actions, for a host that asks more before it (the media picker's own
+    // actions, {@see MediaVideoTrait}): the same request fields, the same answers.
+
+    /** The upload of the posted `name` and `size` into $folderId, which the caller names. */
+    private function chunkBegin(int $folderId, bool $overwrite = false, bool $showOriginal = false, bool $adjustEach = false): array
+    {
+        $request = DI::getRequest();
+        $size    = (string) $request->getPostParameter('size');
+        if (!ctype_digit($size) || strlen($size) > 18) {
+            throw new ChunkUploadException(t('dms.upload.invalidSize'), 400);
+        }
+
+        $service  = ChunkedUploadService::create();
+        $uploadId = $service->begin($folderId, (string) $request->getPostParameter('name'), (int) $size, $overwrite, $showOriginal, $adjustEach);
+
+        return ['ok' => true, 'uploadId' => $uploadId, 'chunkBytes' => $service->chunkBytes()];
+    }
+
+    private function chunkAppend(): array
+    {
+        $request = DI::getRequest();
+        $index   = (string) $request->getPostParameter('index');
+        $chunk   = $request->getUploadedFile('chunk');
+        if (!ctype_digit($index) || strlen($index) > 9) {
+            throw new ChunkUploadException(t('dms.upload.invalidIndex'), 400);
+        }
+        if ($chunk === null || !$chunk->isOk()) {
+            throw new ChunkUploadException(t('dms.upload.chunkMissing'), 400);
+        }
+
+        $received = ChunkedUploadService::create()->append(
+            $this->chunkUploadId(),
+            (int) $index,
+            $chunk,
+            (string) $request->getPostParameter('sha256'), // the browser's hash of this chunk
+        );
+
+        return ['ok' => true, 'received' => $received];
+    }
+
+    private function chunkStatus(): array
+    {
+        return ['ok' => true] + ChunkedUploadService::create()->status($this->chunkUploadId());
+    }
+
+    /** @param \Closure(array<string, mixed>): list<array<string, mixed>> $commands as {@see chunkStageCommands()} */
+    private function chunkStage(\Closure $commands): array
+    {
+        $file     = ChunkedUploadService::create()->stage($this->chunkUploadId());
+        $answer   = ['ok' => true, 'status' => 'success', 'data' => ['id' => $file['id'], 'name' => $file['name']]];
+        $commands = $commands($file);
+
+        return $commands !== [] ? $answer + ['commands' => $commands] : $answer;
+    }
+
+    private function chunkAbort(): array
+    {
+        ChunkedUploadService::create()->abort($this->chunkUploadId());
+
+        return ['ok' => true];
     }
 
     /**
@@ -160,6 +198,17 @@ trait ChunkedUploadTrait
      * @return list<array<string, mixed>>
      */
     protected function chunkUploadCommands(Document $doc): array
+    {
+        return [];
+    }
+
+    /**
+     * Envelope commands a staged video carries; none by default, the host with the window overrides it.
+     *
+     * @param array{id: string, folderId: int, name: string, bytes: int, info: \Z77\Module\Dms\Videos\VideoInfo, frame: bool} $file
+     * @return list<array<string, mixed>>
+     */
+    protected function chunkStageCommands(array $file): array
     {
         return [];
     }

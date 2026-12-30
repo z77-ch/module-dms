@@ -20,6 +20,7 @@
  * @var int|null $doc     current selected document
  * @var array|null $chunk  large document: chunked-download data ({@see DriveControllerTrait::chunkedDownload}), else null
  * @var string|null $adjustUrl  «Bild anpassen …» of an image-type picture (stage 5), else null
+ * @var string|null $videoUrl   «Video anpassen …» of a display video, else null
  */
 $drive = $base . '/drive/';
 $docBase = $base . '/document/';
@@ -73,6 +74,9 @@ $ic = fn(string $name) => '<svg class="be-icon" width="15" height="15" aria-hidd
     <button type="button" class="be-menu__item" role="menuitem" data-fetch-get="<?= e($editUrl) ?>"><?= $ic('i-edit') ?> Bearbeiten</button>
     <?php if (!empty($adjustUrl)): /* an image of an image-type folder, `manage` (stage 5, board 2026-12-28) */ ?>
     <button type="button" class="be-menu__item" role="menuitem" data-fetch-get="<?= e($adjustUrl) ?>"><?= $ic('i-image') ?> Bild anpassen …</button>
+    <?php endif; ?>
+    <?php if (!empty($videoUrl)): /* a display video, `manage` (board 2026-12-29) */ ?>
+    <button type="button" class="be-menu__item" role="menuitem" data-fetch-get="<?= e($videoUrl) ?>"><?= $ic('i-video') ?> Video anpassen …</button>
     <?php endif; ?>
     <?php if (!$isDriveRoot): ?>
     <button type="button" class="be-menu__item" role="menuitem" data-fetch-get="<?= e($moveUrl) ?>"><?= $ic('i-move') ?> Verschieben</button>

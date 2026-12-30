@@ -20,6 +20,7 @@ $current = $folder->getParentId();
             <div class="be-form__field" data-z77-field-wrapper>
                 <label for="dms-folder-move-folder">Zielordner für «<?= e($folder->getName()) ?>»</label>
                 <?= $this->partial('partials/folderField', ['selectId' => 'dms-folder-move-folder', 'nodes' => $folderOptions, 'selected' => $current, 'noneLabel' => 'Wurzelbereich'], 'Z77\\Module\\Dms') ?>
+                <small class="be-form__field-error" data-z77-field-error></small>
             </div>
         </div>
     </div>

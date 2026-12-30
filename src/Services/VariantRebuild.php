@@ -7,8 +7,8 @@ use Z77\Module\Dms\Images\DocumentKind;
 
 /**
  * Recomputes the image variants of documents that are already stored, without a new upload
- * (DMS-VARIANT-QUALITY-001): after the quality, a profile's sizes or a folder's profile
- * changed, or to bring variants from before the progressive JPEG up to date. The pass
+ * (DMS-VARIANT-QUALITY-001): after the quality, a profile's sizes, a folder's list of types or
+ * its profile changed, or to bring variants from before the progressive JPEG up to date. The pass
  * behind `bin/dms-rebuild-variants.php`.
  *
  * Per document it is {@see SaveService::rebuildVariants}: compared by bytes, so a second
@@ -23,10 +23,13 @@ use Z77\Module\Dms\Images\DocumentKind;
  * (written before, with the original's metadata) — that one file per document, compared by
  * bytes, never a directory ({@see DocumentService::staleOriginalCopy()}).
  *
- * Image types (DMS-IMAGE-OUT-001): a picture in an image-type folder is decided by its record;
+ * Image types (DMS-IMAGE-OUT-001): a picture an image type computes is decided by its record;
  * `$reencode` forces the computation, `reason` says why a row changes, and a picture whose
  * address collides with another of its folder is reported ({@see SaveService::REBUILD_COLLISION})
- * and left untouched — not a failure.
+ * and left untouched — not a failure. A picture in a folder that lists video types only is skipped.
+ *
+ * With `$apply` the pass also fills {@see Document::$transparent} of pictures stored before it
+ * existed (DMS-FOLDER-KEY-001), read from the original.
  *
  * Not a DI singleton (placement decision B): built once via {@see create()}.
  */
@@ -50,6 +53,17 @@ final class VariantRebuild
     }
 
     /**
+     * Folders whose stored profile names a type the config no longer gives them — listed, never
+     * rewritten ({@see \Z77\Module\Dms\Types\FolderRules::storedTypeNames()}).
+     *
+     * @return list<array{id: int, name: string, type: string, line: string}>
+     */
+    public function storedTypeNames(): array
+    {
+        return $this->saves->folderRules()->storedTypeNames();
+    }
+
+    /**
      * One row per live image document, in id order. `$apply` false = the trial run: every
      * row says what WOULD change, nothing is written. `$onlyId` limits the pass to one
      * document (an unknown, deleted or non-image id yields no row).
@@ -57,9 +71,9 @@ final class VariantRebuild
      * `copy` names a static copy of the original under `public/media` that is not what public
      * delivery hands out now: {@see COPY_STALE} in the trial run, {@see COPY_REMOVED} with
      * `$apply`, '' when there is none. `$reencode` recomputes the image-type variants even when
-     * their record matches (an engine update the owner wants to see); `reason` names why.
+     * their record matches (an engine update the owner wants to see); `reason` names why. `transparency` = recorded now.
      *
-     * @return list<array{id: int, name: string, status: string, before: array<string, int>, after: array<string, int>, orientation: int, copy: string, error: string, reason: string}>
+     * @return list<array{id: int, name: string, status: string, before: array<string, int>, after: array<string, int>, orientation: int, copy: string, error: string, reason: string, transparency: bool}>
      */
     public function run(bool $apply, ?int $onlyId = null, bool $reencode = false): array
     {
@@ -71,7 +85,7 @@ final class VariantRebuild
             if (!(DocumentKind::tryFrom($doc->getKind())?->hasImageVariants() ?? false)) {
                 continue;
             }
-            $row = ['id' => (int) $doc->getId(), 'name' => $doc->getOriginalName(), 'status' => self::FAILED, 'before' => [], 'after' => [], 'orientation' => 1, 'copy' => '', 'error' => '', 'reason' => ''];
+            $row = ['id' => (int) $doc->getId(), 'name' => $doc->getOriginalName(), 'status' => self::FAILED, 'before' => [], 'after' => [], 'orientation' => 1, 'copy' => '', 'error' => '', 'reason' => '', 'transparency' => false];
             try {
                 $row = $this->saves->rebuildVariants(
                     $doc,
@@ -82,6 +96,7 @@ final class VariantRebuild
                 if ($this->documents->staleOriginalCopy($doc, $apply)) {
                     $row['copy'] = $apply ? self::COPY_REMOVED : self::COPY_STALE;
                 }
+                $row['transparency'] = $apply && $this->saves->recordTransparency($doc);
             } catch (\Throwable $e) {
                 $row['status'] = self::FAILED;
                 $row['error']  = $e->getMessage();

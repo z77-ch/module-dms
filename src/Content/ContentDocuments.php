@@ -3,8 +3,6 @@
 namespace Z77\Module\Dms\Content;
 
 use Z77\Core\Config\AuthRole;
-use Z77\Module\Dms\Entities\Document;
-use Z77\Module\Dms\Services\Authz;
 use Z77\Module\Dms\Services\DocumentService;
 use Z77\Module\Dms\Ui\MediaField;
 use Z77\Shared\Content\DocumentReferences;
@@ -17,7 +15,7 @@ use Z77\Shared\Content\DocumentReferences;
  *     live document the session may read, of the field's `accept` kind, and (unless the
  *     descriptor says `public => false`) one `/media` delivers openly: a content page is
  *     public, a protected image would silently show nothing there. The picker's rule
- *     ({@see MediaField}), asked again — the picker is the convenience, this is the gate.
+ *     ({@see MediaField::refusal()}), asked again — the picker is the convenience, this is the gate.
  *   - {@see pickerRoot()}: the partition of content images — the module key {@see MODULE_KEY}
  *     through `DocumentService::forModule()`, so a project points it at another partition
  *     with the ONE existing mechanism, `dmsConfig['moduleFolders']` (`'content' => 'web'`).
@@ -37,20 +35,7 @@ final class ContentDocuments implements DocumentReferences
 
     public function refusal(int $id, array $field): ?string
     {
-        $docs = DocumentService::create();
-        $doc  = $docs->get($id);
-        if (!$doc instanceof Document || !Authz::create()->allows('document', $id, 'read')) {
-            return 'nennt kein Dokument, das es gibt (Nr. ' . $id . '). Bitte neu wählen.';
-        }
-        $accept = is_string($field['accept'] ?? null) ? $field['accept'] : '';
-        if (!MediaField::accepts($accept, $doc->getKind())) {
-            return 'Nr. ' . $id . ' ist ' . ($accept === 'image' ? 'kein Bild' : 'nicht von der passenden Art') . '. Bitte neu wählen.';
-        }
-        if (($field['public'] ?? true) !== false && ($why = MediaField::publicRefusal($doc, $docs)) !== null) {
-            return 'Nr. ' . $id . ': ' . $why . '. Hier sind nur öffentlich ausgelieferte Dokumente wählbar.';
-        }
-
-        return null;
+        return MediaField::refusal($id, $field);
     }
 
     public function pickerRoot(): string

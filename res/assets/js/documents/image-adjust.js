@@ -15,6 +15,10 @@
  * Each change of a select asks the server for a new preview after a pause — the server keeps the
  * master and throttles; nothing here decides what is stored (Rule 7).
  *
+ * In a folder with several image types step 1 has the select «Bildtyp»: a change fetches the dialog
+ * again for that type — the server draws the frame in the middle, as large as possible, and names
+ * the type everywhere; a refused change puts the select back.
+ *
  * The queue of an upload run: with «Bilder einzeln anpassen» on, every saved picture answers a
  * `dms-adjust` command {id, url}; the ids are collected and the dialog opens ONCE for all of them
  * («1 von 3», «Nächstes Bild»). The Drive's upload window and the media picker load this script for
@@ -292,7 +296,7 @@
         });
         if (window.ResizeObserver) new ResizeObserver(function () { layoutViewer(true); }).observe(viewer);
 
-        /* ── the three selects and the preview ───────────────────────────── */
+        /* ── the selects and the preview ───────────────────────────── */
 
         var format  = form.querySelector('[data-adjust-format]');
         var quality = form.querySelector('[data-adjust-quality]');
@@ -300,6 +304,8 @@
         var qField  = form.querySelector('[data-adjust-quality-field]');
         var qLabel  = form.querySelector('[data-adjust-quality-label]');
         var qDef    = form.querySelector('[data-adjust-quality-default]');
+        var type    = form.querySelector('[data-adjust-type]'); // only with several image types
+        var typeNow = type ? type.value : '';
 
         function resolved() { return format.value || cfg.defaults.format; }
 
@@ -314,7 +320,7 @@
 
         function values() {
             return {
-                id: cfg.id, entity_csrf: csrf,
+                id: cfg.id, entity_csrf: csrf, image_type: type ? type.value : '',
                 crop_x: numbers.x.value, crop_y: numbers.y.value, crop_w: numbers.w.value, crop_h: numbers.h.value,
                 format: format.value, quality: qField.hidden ? '' : quality.value, sharpen: sharpen.value
             };
@@ -371,6 +377,14 @@
         });
         quality.addEventListener('change', later);
         sharpen.addEventListener('change', later);
+        if (type) {
+            type.addEventListener('change', function () {
+                clearTimeout(timer);
+                _Z77.core.fetch.get(cfg.urls.type + encodeURIComponent(type.value)).then(function () {
+                    if (root.isConnected) type.value = typeNow; // refused: this dialog still shows the old type
+                });
+            });
+        }
 
         /* ── the two steps ───────────────────────────────────────────────── */
 
@@ -405,28 +419,47 @@
         if (_Z77.core.dirty && _Z77.core.dirty.settle) _Z77.core.dirty.settle(form);
         syncQuality();
         setStep(cfg.step);
+        if (type && cfg.typeChosen) type.focus({ preventScroll: true }); // the person was on the select
     }
 
     window._Z77 = window._Z77 || {};
     _Z77.scriptInit = _Z77.scriptInit || {};
     _Z77.scriptInit['dms-image-adjust'] = init;
 
-    /* The upload runs its commands once at the end, one after the other: the first `dms-adjust`
-     * starts the queue, the rest join it, and the dialog is asked for after the last one. */
-    var queue = null;
+    /* The upload runs its commands once at the end, one after the other: the first command of an
+     * address starts a run, the rest join it, and ONE window is asked for after the last one with
+     * all ids (`param=`). A run of pictures AND films leaves two: the second waits until the
+     * first is closed. Shared with `video-assign.js`. */
+    _Z77.dms = _Z77.dms || {};
+    if (!_Z77.dms.collect) _Z77.dms.collect = (function () {
+        var runs = [], open = false;
+
+        function next() {
+            if (open || !runs.length) return;
+            var run = runs.shift();
+            open = true;
+            _Z77.core.fetch.get(run.url + (run.url.indexOf('?') === -1 ? '?' : '&') + run.param + '=' + run.ids.join(',')).then(function (env) {
+                var dialog = document.querySelector('[data-z77-popup]');
+                if (!env || env.status !== 'html' || !dialog || !dialog.open) { open = false; next(); return; }
+                dialog.addEventListener('close', function () { open = false; next(); }, { once: true });
+            });
+        }
+
+        return function (url, param, id) {
+            var run = runs.filter(function (r) { return r.url === url && r.param === param; })[0];
+            if (!run) {
+                run = { url: url, param: param, ids: [] };
+                runs.push(run);
+                setTimeout(next, 0);
+            }
+            if (run.ids.indexOf(id) === -1) run.ids.push(id);
+        };
+    }());
+
     if (_Z77.core && _Z77.core.fetch && _Z77.core.fetch.registerCommand) {
         _Z77.core.fetch.registerCommand('dms-adjust', function (cmd) {
             var id = parseInt(cmd && cmd.id, 10);
-            if (!(id > 0) || typeof cmd.url !== 'string') return;
-            if (queue === null) {
-                queue = { url: cmd.url, ids: [] };
-                setTimeout(function () {
-                    var q = queue;
-                    queue = null;
-                    _Z77.core.fetch.get(q.url + (q.url.indexOf('?') === -1 ? '?' : '&') + 'ids=' + q.ids.join(','));
-                }, 0);
-            }
-            if (queue.ids.indexOf(id) === -1) queue.ids.push(id);
+            if (id > 0 && typeof cmd.url === 'string') _Z77.dms.collect(cmd.url, 'ids', id);
         });
     }
 }());

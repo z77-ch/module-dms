@@ -33,7 +33,8 @@
  * @var ?string $key            folder only: current key
  * @var ?string $ownProfile        folder only: own image-profile assignment (null = inherit)
  * @var ?string $effectiveProfile  folder only: effective profile (inheritance applied)
- * @var list<string> $profileOptions folder only: partition's project profiles ([] = hide the field)
+ * @var list<string> $profileOptions folder only: partition's profiles without `format` ([] = hide the field)
+ * @var ?\Z77\Module\Dms\Types\FolderTypeList $types folder only: the types the config gives its path (shown, not chosen)
  * @var list<array{subjectType:string, subjectId:string, rights:string}> $aces
  * @var string  $entityCsrf
  * @var bool         $isImage    document only: kind === image (shows the alt/caption fields)
@@ -71,7 +72,8 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
                         Der Name ist gesperrt (System-Ordner oder Bereichs-Verwaltung, nur Super-User).
                     </p>
                     <?php else: ?>
-                    <input type="text" name="<?= e($nameField) ?>" value="<?= e($name) ?>" required autocomplete="off" autofocus>
+                    <input type="text" name="<?= e($nameField) ?>" value="<?= e($name) ?>" required autocomplete="off" autofocus<?= $type === 'folder' ? ' data-help-key="name"' : '' ?>>
+                    <small class="be-form__field-error" data-z77-field-error></small>
                     <?php endif; ?>
                 </div>
 
@@ -85,7 +87,8 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
                 <div class="be-form__field" data-z77-field-wrapper>
                     <label>Key</label>
                     <input type="text" name="key" value="<?= e($key ?? '') ?>" autocomplete="off"
-                           pattern="[a-z0-9][a-z0-9-]*" placeholder="z.B. financial">
+                           pattern="[a-z0-9][a-z0-9-]*" placeholder="z.B. financial" data-help-key="key">
+                    <small class="be-form__field-error" data-z77-field-error></small>
                 </div>
                 <?php elseif ($type === 'folder' && $key !== null): ?>
                 <p class="be-form__hint">
@@ -93,10 +96,16 @@ $formId    = 'dms-edit-' . $type . '-' . (int) $id;
                 </p>
                 <?php endif; ?>
 
+                <?php if (($types ?? null) !== null): ?>
+                <p class="be-form__hint" data-dms-folder-types>
+                    Dieser Ordner nimmt: <?= e($types->label()) ?> (Konfiguration <code><?= e($types->path) ?></code>)
+                </p>
+                <?php endif; ?>
+
                 <?php if ($type === 'folder' && ($profileOptions ?? []) !== []): ?>
                 <div class="be-form__field" data-z77-field-wrapper>
                     <label>Bildprofil</label>
-                    <select name="profile">
+                    <select name="profile" data-help-key="profile">
                         <option value="">Geerbt / keines<?= ($ownProfile ?? null) === null && ($effectiveProfile ?? null) !== null ? ', effektiv: ' . e($effectiveProfile) : '' ?></option>
                         <?php foreach (($profileOptions ?? []) as $p): ?>
                         <option value="<?= e($p) ?>"<?= ($ownProfile ?? null) === $p ? ' selected' : '' ?>><?= e($p) ?></option>

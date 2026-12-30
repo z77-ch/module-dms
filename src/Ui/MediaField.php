@@ -3,7 +3,9 @@ namespace Z77\Module\Dms\Ui;
 
 use Z77\Module\Dms\Entities\Document,
     Z77\Module\Dms\Services\Authz,
-    Z77\Module\Dms\Services\DocumentService
+    Z77\Module\Dms\Services\DocumentService,
+    Z77\Module\Dms\Types\FolderRules,
+    Z77\Module\Dms\Types\FolderTypeList
 ;
 
 /**
@@ -48,6 +50,14 @@ final class MediaField
         $value = is_string($value) ? trim($value) : '';
 
         return array_key_exists($value, self::ACCEPT) ? $value : null;
+    }
+
+    /** The slot of the request — the folder id a field is bound to; null = none named, 0 = not a folder id. */
+    public static function slot(mixed $value): ?int
+    {
+        $value = is_scalar($value) ? trim((string) $value) : '';
+
+        return $value === '' ? null : (preg_match('/^[1-9]\d{0,8}$/', $value) === 1 ? (int) $value : 0);
     }
 
     /** Whether a document of $kind passes `accept`. */
@@ -118,6 +128,66 @@ final class MediaField
         }
 
         return 'Nicht öffentlich (inaktiv)';
+    }
+
+    /**
+     * THE gate of a stored document id: why it may not stand in a field, or null. The picker asks it
+     * for a slot, and every HOST must ask it when it saves a changed id — the browser sends the
+     * number (Rule 7). The sentence continues the field's name: «Kachel» + « Nr. 12 ist kein Bild. …».
+     *
+     * A document the session may not read answers like one that does not exist.
+     *
+     * @param array{slot?: int|null, accept?: string, public?: bool} $spec as the field was rendered:
+     *        `slot` the element's folder — the document lies in it and has one of its types; without
+     *        one `accept` ('image' or '') decides; `public` (default true) = `/media` delivers it
+     */
+    public static function refusal(int $id, array $spec = []): ?string
+    {
+        $docs = DocumentService::create();
+        $doc  = $docs->get($id);
+        if (!$doc instanceof Document || !Authz::create()->allows('document', $id, 'read')) {
+            return 'nennt kein Dokument, das es gibt (Nr. ' . $id . '). Bitte neu wählen.';
+        }
+        $slot = $spec['slot'] ?? null;
+        if ($slot !== null) {
+            if ($doc->getFolderId() !== (int) $slot) {
+                return 'Nr. ' . $id . ' liegt nicht im Ordner dieses Feldes. Bitte neu wählen.';
+            }
+            if (($why = self::typeRefusal($doc, FolderRules::create()->of((int) $slot)->list)) !== null) {
+                return 'Nr. ' . $id . ': ' . $why . '. Bitte neu wählen.';
+            }
+        } else {
+            $accept = is_string($spec['accept'] ?? null) ? $spec['accept'] : '';
+            if (!self::accepts($accept, $doc->getKind())) {
+                return 'Nr. ' . $id . ' ist ' . ($accept === 'image' ? 'kein Bild' : 'nicht von der passenden Art') . '. Bitte neu wählen.';
+            }
+        }
+        if (($spec['public'] ?? true) !== false && ($why = self::publicRefusal($doc, $docs)) !== null) {
+            return 'Nr. ' . $id . ': ' . $why . '. Hier sind nur öffentlich ausgelieferte Dokumente wählbar.';
+        }
+
+        return null;
+    }
+
+    /** Why a document is no element of a folder with this list, or null: it has none of its types. */
+    public static function typeRefusal(Document $doc, ?FolderTypeList $list): ?string
+    {
+        return $list !== null && $list->has((string) $doc->getProfile()) ? null : 'Kein Typ dieses Ordners';
+    }
+
+    /**
+     * What «Bild anpassen» says about a copy a public folder delivers while its original, taken over
+     * from the Drive, is protected; null = nothing to say.
+     */
+    public static function copyNotice(Document $copy): ?string
+    {
+        $docs   = DocumentService::create();
+        $source = (int) ($copy->getMeta()['copiedFrom'] ?? 0);
+        $source = $source > 0 ? $docs->get($source) : null;
+
+        return $source !== null && $docs->effectiveDeliveryMode($source) !== 'public' && $docs->effectiveDeliveryMode($copy) === 'public'
+            ? 'Das Original ist geschützt. Die Kopie wird öffentlich ausgeliefert.'
+            : null;
     }
 
     /**

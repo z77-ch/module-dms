@@ -19,7 +19,7 @@
 <ul>
     <li><strong>Hochladen</strong> öffnet «Dateien hochladen» (siehe unten).</li>
     <li><strong>Neuer Ordner</strong> legt einen Ordner im geöffneten Ordner an.</li>
-    <li><strong>Bearbeiten</strong>, <strong>Verschieben</strong> und <strong>Löschen …</strong> wirken auf den geöffneten Ordner. Ein Ordner lässt sich nur löschen, wenn er leer ist.</li>
+    <li><strong>Bearbeiten</strong>, <strong>Verschieben</strong> und <strong>Löschen …</strong> wirken auf den geöffneten Ordner. Ein Ordner lässt sich nur löschen, wenn er leer ist. Umbenennen und Verschieben weist die Ablage ab, wenn ein Ordner mit Dateien dadurch andere Bild- oder Videotypen bekäme.</li>
     <li><strong>Papierkorb</strong> (Reiter rechts) öffnet die Liste der gelöschten Dateien (siehe unten).</li>
 </ul>
 
@@ -31,12 +31,12 @@
 <p>Im Fenster «Dateien hochladen» den <strong>Zielordner</strong> wählen und eine oder mehrere Dateien hineinziehen oder auswählen. Gibt es noch keinen Ordner, zuerst einen anlegen. Grosse Dateien werden automatisch in Stücken übertragen. Erlaubt sind Bilder, Videos, Audio, PDF, Word, Excel, Text und ZIP-Archive (dazu, was die Installation zusätzlich freigegeben hat); was der Server am Inhalt nicht als erlaubte Art erkennt, wird abgewiesen. Liefert der Zielordner öffentlich aus, steht das als Warnung im Fenster: Die Datei ist dann sofort im Web abrufbar.</p>
 <section data-help-field="folder_id">
 <h4>Zielordner</h4>
-<p>Der Ordner, in den die Dateien kommen; vorgewählt ist der geöffnete. Seine Auslieferung und sein Bildprofil gelten für die neuen Dateien.</p>
+<p>Der Ordner, in den die Dateien kommen; vorgewählt ist der geöffnete. Seine Auslieferung und sein Bildprofil gelten für die neuen Dateien. Steht darunter «Bildtyp» oder «Videotyp», nimmt der Ordner nur Dateien dieser Typen (siehe unten).</p>
 <p>Ein Klick ins Feld öffnet die Ordner: einen Teil des Namens tippen sucht in allen Stufen, <strong>›</strong> öffnet die Unterordner. Dasselbe Feld wählt das Ziel beim <strong>Verschieben</strong> einer Datei, mehrerer Dateien und eines Ordners. Ein Ordner lässt sich nicht in sich selbst oder in einen seiner Unterordner verschieben; diese stehen darum nicht zur Wahl.</p>
 </section>
 <section data-help-field="show_original">
 <h4>Originalbild unverändert ausliefern</h4>
-<p>Für Bilder, die genau so gezeigt werden müssen (z.B. ein Logo): es werden keine verkleinerten Fassungen erstellt, nur das Vorschaubild (Thumbnail).</p>
+<p>Für Bilder, die genau so gezeigt werden müssen (z.B. ein Logo): es werden keine verkleinerten Fassungen erstellt, nur das Vorschaubild (Thumbnail). In einem Ordner mit Bild- oder Videotypen gibt es den Schalter nicht.</p>
 </section>
 <ul>
     <li><strong>Gleiche Datei nochmals</strong> (gleicher Name, gleicher Inhalt): wird übersprungen, nichts doppelt.</li>
@@ -44,13 +44,17 @@
 </ul>
 <p>Von einem Bild erstellt die Ablage beim Hochladen die verkleinerten Fassungen des <strong>Bildprofils</strong> des Ordners. Ändert sich ein gewöhnliches Profil später, gilt es nur für neue Uploads; bei einem <strong>Bildtyp</strong> siehe unten.</p>
 
-<h3>Bildtypen und «Bild anpassen»</h3>
-<p>Ein Ordner kann einen <strong>Bildtyp</strong> haben (z.B. «Kachel · 1100 × 1600 · WebP»): dann bekommt jedes Bild darin genau die Fassungen dieses Typs, in seiner Form, seinem Format und seiner Qualität. Im Fenster «Dateien hochladen» steht der Bildtyp unter dem Zielordner; «Originalbild unverändert ausliefern» gibt es dort nicht. Ist ein Bild zu klein für den Typ oder hat es Transparenz und der Typ ist JPG, sagt das Fenster es vor dem Hochladen.</p>
+<h3>Bildtypen, Videotypen und «Bild anpassen»</h3>
+<p>Ein Ordner kann <strong>Bildtypen</strong> und <strong>Videotypen</strong> haben, einen oder mehrere (z.B. «Kachel · 1100 × 1600 · WebP»). Der Entwickler legt sie in der Konfiguration fest; im Fenster «Dateien hochladen» stehen sie unter dem Zielordner, beim Ordner unter <strong>Bearbeiten</strong>. Jedes Bild bekommt genau die Fassungen seines Typs, in dessen Form, Format und Qualität. Hat der Ordner mehrere Bildtypen, wählt die Ablage nach der Form des Bildes: Hochformat, Querformat, dann das ähnlichste Seitenverhältnis. Was zu keinem Typ passt, weist sie ab: «Dieser Ordner nimmt: …». PDF, SVG, GIF und andere Dateien gehören darum in einen Ordner ohne Typen. Ist ein Bild zu klein für den Typ oder hat es Transparenz und der Typ ist JPG, sagt das Fenster es vor dem Hochladen.</p>
 <section data-help-field="adjust_each">
 <h4>Bilder einzeln anpassen</h4>
 <p>Eingeschaltet öffnet sich nach dem Hochladen «Bild anpassen» für jedes Bild des Laufs, eines nach dem anderen («1 von 3», <strong>Nächstes Bild</strong>). Ausgeschaltet schneidet die Ablage selbst zu: sie nimmt die Mitte in der Form des Typs. Das lässt sich jederzeit nachholen: in der Vorschau oder im <strong>⋮</strong> der Datei <strong>Bild anpassen …</strong>. Ein Bild mit Transparenz in einem JPG-Typ wartet auf «Bild anpassen» (dort ist WebP vorgewählt); bis dahin steht <strong>Fassungen fehlen</strong> an der Zeile.</p>
 </section>
 <p>«Bild anpassen» hat zwei Schritte. <strong>Ausschnitt wählen</strong>: Was im Rahmen liegt, sieht man auf der Website. Den Rahmen verschieben oder an den Ecken ziehen, dann <strong>Zuschneiden</strong>. Hat das Bild schon die Form des Typs, beginnt das Fenster gleich mit der Vorschau. <strong>Vorschau</strong>: links das Original, rechts unsere Fassung, mit ihrem Gewicht; die Trennlinie lässt sich ziehen. <strong>Übernehmen</strong> rechnet die Fassungen mit diesem Ausschnitt und diesen Einstellungen, <strong>Ausschnitt ändern</strong> geht zurück zum ersten Schritt. Schliessen ohne Übernehmen ändert nichts.</p>
+<section data-help-field="adjust_type">
+<h4>Bildtyp</h4>
+<p>Nur in einem Ordner mit mehreren Bildtypen: nach welchem Typ das Bild gerechnet wird. Vorgewählt ist der bisherige. Ein anderer Typ hat meist eine andere Form; der Rahmen springt darum in die Mitte, so gross wie möglich. Erst <strong>Übernehmen</strong> rechnet das Bild nach dem neuen Typ.</p>
+</section>
 <section data-help-field="adjust_zoom">
 <h4>Motiv heranholen</h4>
 <p>Macht den Rahmen kleiner (näher heran) oder grösser (weiter weg); die Form bleibt die des Typs. <strong>Möglichst viel zeigen</strong> nimmt den grössten Rahmen, der ins Bild passt, <strong>In die Mitte</strong> setzt ihn in die Mitte. Mit der Tastatur: Pfeiltasten verschieben, Plus holt näher heran, Minus weiter weg.</p>
@@ -79,8 +83,10 @@
 <h4>Qualität (JPG-Stufe, WebP-Stufe)</h4>
 <p>Eine höhere Stufe sieht besser aus und wiegt mehr. <strong>Vorgabe</strong> ist die Stufe des Bildtyps für dieses Format. PNG hat keine Stufe.</p>
 </section>
-<p><strong>Neu rechnen:</strong> Wird ein Bild in einen Ordner mit anderem Bildtyp verschoben, ein Ordner verschoben oder der Bildtyp eines Ordners geändert, rechnet die Ablage die Fassungen der betroffenen Bilder neu, eines nach dem anderen in einem Fenster («12 von 200»). Das <strong>×</strong> hält an; die übrigen Bilder behalten die Markierung <strong>Bildtyp des Ordners geändert</strong>, und über der Liste steht «… Bilder warten auf neue Fassungen» mit <strong>Neu rechnen</strong>.</p>
+<p><strong>Neu rechnen:</strong> Wird ein Bild in einen Ordner mit anderem Bildtyp verschoben, rechnet die Ablage seine Fassungen neu, bei mehreren Bildern eines nach dem anderen in einem Fenster («12 von 200»). Das <strong>×</strong> hält an; die übrigen Bilder behalten die Markierung <strong>Typ passt nicht zum Ordner</strong>, und über der Liste steht «… Bilder warten auf neue Fassungen» mit <strong>Neu rechnen</strong>. Dasselbe steht da, wenn der Entwickler die Typen eines Ordners geändert hat. In einen Ordner mit Typen lässt sich nur verschieben, was er nimmt.</p>
 <p>Gibt es im Zielordner mit Bildtyp schon ein Bild mit derselben Adresse (z.B. <code>foto.jpg</code> und <code>foto.png</code>), bekommt das verschobene eine neue: <code>foto-2</code>, wie beim Hochladen. Seine Adresse ändert sich durch das Verschieben ohnehin.</p>
+
+<?= $this->partial('Documents/DriveController/video.help', [], 'Z77\\Module\\Dms') ?>
 
 <h3>Mehrere Dateien auf einmal</h3>
 <p>Das Kästchen an einer Zeile wählt die Datei aus; darauf erscheint eine Leiste mit Anzahl, <strong>Alle</strong>, <strong>Keine</strong>, <strong>Verschieben</strong> und <strong>Löschen</strong> (höchstens 500 Dateien, nur Dateien, keine Ordner). Dateien, für die dir das Recht fehlt, werden übersprungen und in der Meldung genannt.</p>

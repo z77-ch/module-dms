@@ -84,7 +84,7 @@ $ctx = '&folder=' . ($selectedFolderId ?? '') . '&doc=' . ($selectedDoc ?? '');
           <span><?= e($f['ext']) ?></span><span class="dms-file__meta-sep">·</span><span><?= e($f['size']) ?></span>
           <?php if ($f['dimensions'] !== null): ?><span class="dms-file__meta-sep">·</span><span><?= e($f['dimensions']) ?></span><?php endif; ?>
           <?php if (($f['publicHint'] ?? null) !== null): /* public image without a public copy (ADR-016 addendum 2026-12-26) */ ?><span class="dms-file__meta-sep">·</span><span><?= e($f['publicHint']) ?></span><?php endif; ?>
-          <?php foreach ($f['imageMarks'] ?? [] as $mark): /* image type marks, derived (DMS-IMAGE-OUT-001) */ ?><span class="dms-file__meta-sep">·</span><span><?= e($mark) ?></span><?php endforeach; ?>
+          <?php foreach ($f['marks'] ?? [] as $mark): /* marks of a picture or a display video, derived */ ?><span class="dms-file__meta-sep">·</span><span><?= e($mark) ?></span><?php endforeach; ?>
         </div>
       </a>
       <span class="dms-file__badge dms-file__badge--<?= e($f['deliveryMode']) ?>"><?= e(ucfirst($f['deliveryMode'])) ?></span>

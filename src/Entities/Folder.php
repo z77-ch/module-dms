@@ -85,8 +85,11 @@ class Folder implements TreeNode
     private ?string $deliveryMode = null;
 
     /**
-     * Image-profile name for uploads into this subtree; null = inherit from the parent
-     * chain (same inheritance pattern as {@see $deliveryMode}). The name references a
+     * Name of a LEGACY image profile (no `format`) for uploads into this subtree; null = inherit
+     * from the parent chain (same inheritance pattern as {@see $deliveryMode}). Image and video
+     * types are not assigned here but by path in `folderTypesConfig.inc.php`; where that gives the
+     * folder a list, and for a type's name stored here, the field is not consulted
+     * ({@see \Z77\Module\Dms\Types\FolderRules}). The name references a
      * profile of the folder's PARTITION in the project's DMS `imageProfilesConfig`
      * (partition-namespaced, project override). Server-controlled — assignment goes
      * through the gated `FolderService::setProfile()`, which validates the name against

@@ -9,6 +9,7 @@ use Z77\Module\Dms\Entities\Folder;
 use Z77\Module\Dms\Images\ImageProfileRegistry;
 use Z77\Module\Dms\Repositories\FolderRepository;
 use Z77\Module\Dms\ValueObjects\ActivityEvent;
+use Z77\Module\Dms\Videos\VideoTypeRegistry;
 use Z77\Shared\Libraries\Convention\Naming;
 use Z77\Shared\Tree\TreeService;
 
@@ -90,7 +91,13 @@ final class FolderService
         return $folder;
     }
 
-    /** Rename a folder (name + re-slug); drops the descendants' stale materialized paths. */
+    /**
+     * Rename a folder (name + re-slug); drops the descendants' stale materialized paths.
+     *
+     * @throws FolderChangeRefused a folder that holds documents would get another list of types (the slug
+     *                             path is the key to it, DMS-FOLDER-KEY-001)
+     * @throws \RuntimeException
+     */
     public function rename(int $id, string $name): Folder
     {
         $this->authz->require('folder', $id, 'manage');
@@ -99,11 +106,15 @@ final class FolderService
         $this->requirePartitionGate($folder); // partition lifecycle = SUPER_USER (ADR-021/D5)
         $this->assertName($name);
 
+        $renamed = clone $folder;
+        $renamed->setName($name);
+        $renamed->setSlug($this->uniqueSlug($renamed, $folder->getSlug()));
+        $this->documents->assertFolderMayChange($renamed);
+
         $this->documents->invalidateMaterializedFolder($id, pathGoesAway: true); // slug change → old descendant media paths, BEFORE re-slug
-        $ownSlug   = $folder->getSlug();
         $unchanged = $name === $folder->getName();
         $folder->setName($name);
-        $folder->setSlug($this->uniqueSlug($folder, $ownSlug));
+        $folder->setSlug($renamed->getSlug());
         $this->em->persist($folder);
         $this->em->flush();
         if (!$unchanged) {
@@ -116,6 +127,9 @@ final class FolderService
     /**
      * Move a folder under $targetId; drops the descendants' stale materialized paths.
      * Moving to the top (`null`) creates a new partition root → Super-User only.
+     *
+     * @throws FolderChangeRefused a folder that holds documents would get another list of types
+     * @throws \RuntimeException
      */
     public function move(int $id, ?int $targetId): Folder
     {
@@ -150,15 +164,20 @@ final class FolderService
         // whole subtree would leave the vault with it.
         $this->documents->assertMayLeaveSeal($folder->getDeliveryMode(), $folder->getParentId(), $targetId);
 
+        $moved = clone $folder;
+        $moved->setParentId($targetId);
+        $moved->setSlug($this->uniqueSlug($moved)); // re-unique among the new siblings
+        $this->documents->assertFolderMayChange($moved);
+
         $this->documents->invalidateMaterializedFolder($id, pathGoesAway: true); // reparent → old descendant media paths, BEFORE the change
         $from = $folder->getParentId();
         $folder->setParentId($targetId);
-        $folder->setSlug($this->uniqueSlug($folder)); // re-unique among the new siblings
+        $folder->setSlug($moved->getSlug());
         $this->em->persist($folder);
         $this->em->flush();
         ActivityLog::folder(ActivityEvent::FOLDER_MOVED, $id, $targetId, $from);
-        // Under an image type now: two pictures of one folder must not share a slug (owner
-        // 2026-12-28, §15 Q8 addendum) — the later one gets the next free one, as at upload.
+        // Under a partition whose `default` is an image type now: two pictures of one folder must not share
+        // a slug (owner 2026-12-28, §15 Q8 addendum) — the later one gets the next free one, as at upload.
         $this->documents->resolveSlugCollisionsIn($id);
 
         return $folder;
@@ -172,7 +191,11 @@ final class FolderService
      * key is the module's identity and stays code-only. Enforced unique tree-wide;
      * `Folder::DRIVE_KEY` is reserved.
      *
+     * The key is also the partition's name in the type configs (`key ?? slug`): with another one every
+     * list below would be read from another block, so it is refused like a rename that does the same.
+     *
      * @throws \InvalidArgumentException not a partition / reserved / bad charset / duplicate
+     * @throws FolderChangeRefused       a folder that holds documents would get another list of types
      * @throws \RuntimeException         module-declared (system) partition
      */
     public function setKey(int $id, ?string $key): Folder
@@ -196,7 +219,11 @@ final class FolderService
             }
         }
 
-        $folder->setKey($key); // validates the slug charset (S2); throws on garbage
+        $rekeyed = clone $folder;
+        $rekeyed->setKey($key); // validates the slug charset (S2); throws on garbage
+        $this->documents->assertFolderMayChange($rekeyed);
+
+        $folder->setKey($key);
         $this->em->persist($folder);
         $this->em->flush();
 
@@ -204,14 +231,17 @@ final class FolderService
     }
 
     /**
-     * Assign (or clear) a folder's image profile — the name of a profile of the folder's
-     * PARTITION in the project's DMS `imageProfilesConfig` (partition-namespaced, project
-     * override). Uploads into the subtree resolve it via inheritance at save time
-     * (`SaveService`); clearing (`null`/`''`) restores inheritance from the parent chain.
+     * Assign (or clear) a folder's LEGACY image profile — a name without `format` from the block of the
+     * folder's PARTITION in the project's DMS `imageProfilesConfig` (project override). Uploads into
+     * the subtree resolve it via inheritance at save time ({@see \Z77\Module\Dms\Types\FolderRules});
+     * clearing (`null`/`''`) restores inheritance from the parent chain.
      * Gate: effective `manage` (like {@see rename}); the drive root never carries a
      * profile. No re-materialization — profiles do not change URLs or bytes.
      *
-     * @throws \InvalidArgumentException unknown profile for the partition / `admin` / drive root
+     * An image or video type is not assigned here (owner 2026-12-29, DMS-FOLDER-KEY-001): the project's
+     * `folderTypesConfig.inc.php` gives them to a folder by its path, the one source for it.
+     *
+     * @throws \InvalidArgumentException unknown profile for the partition / a type / `admin` / drive root
      */
     public function setProfile(int $id, ?string $profile): Folder
     {
@@ -224,14 +254,13 @@ final class FolderService
         $profile = $profile !== null ? trim($profile) : null;
         $profile = $profile === '' ? null : $profile;
         if ($profile !== null) {
-            // `admin` is framework-fixed (always generated) and never an assignment;
-            // anything else must exist in the partition's config block.
-            $ident = $this->documents->partitionIdentOf($id);
-            if (
-                $profile === ImageProfileRegistry::ADMIN
-                || $ident === null
-                || !ImageProfileRegistry::fromConfig()->has($ident, $profile)
-            ) {
+            $ident  = (string) $this->documents->partitionIdentOf($id);
+            $images = ImageProfileRegistry::fromConfig();
+            if (($images->get($ident, $profile)?->isImageType() ?? false) || VideoTypeRegistry::fromConfig($images)->has($ident, $profile)) {
+                throw new \InvalidArgumentException('Bild- und Videotypen werden in der Konfiguration dem Ordnerpfad zugeordnet, nicht hier.');
+            }
+            // `admin` is framework-fixed (always generated) and never an assignment.
+            if ($profile === ImageProfileRegistry::ADMIN || !$images->has($ident, $profile)) {
                 throw new \InvalidArgumentException(
                     "Das Bildprofil '{$profile}' ist für diesen Bereich nicht definiert."
                 );

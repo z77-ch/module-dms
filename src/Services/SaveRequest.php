@@ -44,5 +44,8 @@ final class SaveRequest
         // adjustment opens at once), instead of being refused (§15 Q2, board 2026-12-28).
         public readonly ?\Z77\Module\Dms\Images\ImageChoice $imageChoice = null,
         public readonly bool $adjustEach = false,
+        // The picture whose original is stored again ({@see UploadService::copyFrom()}): its image
+        // texts go along, `meta.copiedFrom` names it, the activity is `document.copied`.
+        public readonly ?\Z77\Module\Dms\Entities\Document $copyOf = null,
     ) {}
 }

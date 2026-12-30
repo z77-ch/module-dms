@@ -1,0 +1,42 @@
+<?php
+/**
+ * Help of the media picker of one folder (ADR-048; attached by `MediaSlotTrait::pickSlotWindow()`).
+ * Why a picture is missing under «Aus dem Drive», and what happens to the original — both kept off
+ * the screen (owner 2026-12-29). Also prompt material of the KI-Assistent (ADR-055).
+ */
+?>
+<h3>Bild oder Video auswählen</h3>
+<p>Das Feld gehört zu einem festen Ordner im Drive. Dieser Ordner bestimmt, welche Bild- und Videotypen möglich sind. Du musst weder einen Ordner noch einen Typ wählen.</p>
+
+<h3>In diesem Ordner</h3>
+<p>Zeigt, was schon im Ordner liegt. <strong>Ein Klick auf ein Bild oder ein Video wählt es</strong>, das Fenster schliesst sich. Was jetzt im Feld steht, ist umrandet.</p>
+<p>Mit <strong>Dateien hierher ziehen</strong> oder <strong>auswählen</strong> lädst du neue Dateien in den Ordner. Eine einzelne neue Datei steht danach gleich im Feld. Bei mehreren wählst du mit einem Klick.</p>
+<ul>
+    <li>Der Bildtyp ergibt sich aus der Form: hoch oder quer.</li>
+    <li>Ein zu kleines Bild wird gespeichert, mit einem Hinweis. Es wird nicht vergrössert.</li>
+    <li>Mit <strong>Bilder einzeln anpassen</strong> öffnet sich für jedes neue Bild «Bild anpassen». Sonst liegt der Ausschnitt in der Mitte.</li>
+</ul>
+
+<h3>Videos</h3>
+<p>Nimmt der Ordner Videos (Zeile «Videotyp»), ziehst du die MP4-Dateien <strong>eines</strong> Videos zusammen in die Ablage, eine je Grösse. Danach öffnet sich «Video zuordnen»; erst <strong>Übernehmen</strong> speichert das Video. Kam es allein, steht es danach gleich im Feld.</p>
+<ul>
+    <li><strong>Das Feld ist leer oder enthält ein Bild:</strong> Es entsteht ein neues Video.</li>
+    <li><strong>Das Feld enthält schon ein Video dieses Ordners:</strong> Neue MP4 ergänzen dieses Video, zum Beispiel um die Grösse für das Handy. Passt die Datei nur auf eine besetzte Grösse, ersetzt sie dort die alte. Die Änderung gilt überall, wo das Video verwendet wird.</li>
+    <li><strong>Ein ganz anderes Video:</strong> zuerst im Formular <strong>Entfernen</strong>, dann hochladen.</li>
+    <li>Ergänzen kannst du nur ein Video, das du selbst hochgeladen hast oder verwalten darfst.</li>
+</ul>
+
+<h3>Aus dem Drive</h3>
+<p>Zeigt die Bilder aus allen Ordnern, die du lesen darfst, die neusten zuerst. <strong>Ordner</strong> grenzt auf einen Ordner und seine Unterordner ein.</p>
+<p>Fahre mit der Maus über ein Bild oder klicke darauf (am Handy geht auch der Info-Knopf): Die Vergrösserung zeigt das ganze Bild, seinen Ordner und seine Masse. <strong>Übernehmen</strong> legt eine Kopie in den Ordner des Feldes und öffnet «Bild anpassen». Nach dem Übernehmen dort steht das Bild im Feld.</p>
+<p><strong>Das Original bleibt, wo es ist, und wie es ist.</strong> Die Kopie hat ihren eigenen Ausschnitt; Alternativtext und Bildlegende kommen mit. Wird das Original später geändert oder gelöscht, bleibt die Kopie. Liegt dasselbe Bild schon im Ordner, gibt es keine zweite Kopie.</p>
+<p>Schliesst du «Bild anpassen» ohne Übernehmen, bleibt das Feld, wie es war. Die Kopie liegt dann unter «In diesem Ordner».</p>
+
+<h3>Warum fehlt ein Bild?</h3>
+<ul>
+    <li>Es ist <strong>zu klein</strong> für alle Bildtypen dieses Ordners. Hochladen geht trotzdem.</li>
+    <li>Es ist durchsichtig, und der Ordner speichert nur JPG.</li>
+    <li>Es ist kein JPG, PNG oder WebP. Videos kommen nur über das Hochladen.</li>
+    <li>Es ist inaktiv oder versiegelt.</li>
+    <li>Du darfst den Ordner nicht lesen.</li>
+</ul>

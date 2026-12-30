@@ -2,6 +2,7 @@
 
 use Z77\Module\Dms\Images\MediaSrcset;
 use Z77\Module\Dms\Services\DocumentService;
+use Z77\Module\Dms\Videos\MediaVideo;
 
 if (!function_exists('mediaUrl')) {
     /**
@@ -85,5 +86,37 @@ if (!function_exists('mediaSrcset')) {
         $srcsets ??= new MediaSrcset(DocumentService::create());
 
         return $srcsets->forPath($path);
+    }
+}
+
+if (!function_exists('mediaVideo')) {
+    /**
+     * A display video (a document of a folder with a video type) addressed by its structural slug
+     * path: one source per configured size with its media condition, the poster, the size of the
+     * slot and the `object-fit` the page needs ({@see \Z77\Module\Dms\Videos\MediaVideo::forPath()}).
+     *
+     *   <?php if ($v = mediaVideo('front/slider/see.mp4')): ?>
+     *   <video width="<?= e((string) $v['width']) ?>" height="<?= e((string) $v['height']) ?>"
+     *          <?php if ($v['poster']): ?>poster="<?= e($v['poster']) ?>"<?php endif; ?>
+     *          <?php if ($v['fit']): ?>style="object-fit: <?= e($v['fit']) ?>"<?php endif; ?>
+     *          muted autoplay loop playsinline>
+     *       <?php foreach ($v['sources'] as $s): ?>
+     *       <source src="<?= e($s['src']) ?>" type="<?= e($s['type']) ?>"<?php if ($s['media']): ?> media="<?= e($s['media']) ?>"<?php endif; ?>>
+     *       <?php endforeach; ?>
+     *   </video>
+     *   <?php endif; ?>
+     *
+     * Print the sources in the order given: a browser takes the first one that matches. Returns null
+     * when the path names no display video that `/media` hands to anybody (a plain video or an image
+     * too). Still `e()`-escape every value. The service is built once per request.
+     *
+     * @return array{sources: list<array{src: string, type: string, media: ?string, width: int, height: int, poster: ?string}>, poster: ?string, width: int, height: int, fit: ?string}|null
+     */
+    function mediaVideo(string $path): ?array
+    {
+        static $videos = null;
+        $videos ??= new MediaVideo(DocumentService::create());
+
+        return $videos->forPath($path);
     }
 }

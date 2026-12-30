@@ -64,6 +64,20 @@
         return next;
     }
 
+    /* A field bound to a folder (`slot`): the picker marks the element the field holds NOW. */
+    function sendValue(field, pick) {
+        var input = field.querySelector('[data-media-field-input]');
+        ['data-window-open', 'href'].forEach(function (name) {
+            var value = pick.getAttribute(name);
+            if (!value || !input) return;
+            var url = new URL(value, window.location.href);
+            if (!url.searchParams.has('slot')) return;
+            if (input.value !== '') url.searchParams.set('value', input.value);
+            else url.searchParams.delete('value');
+            pick.setAttribute(name, url.pathname + url.search);
+        });
+    }
+
     /* «Entfernen»: the value goes, the empty frame comes back. */
     function clear(field) {
         var input = field.querySelector('[data-media-field-input]');
@@ -84,7 +98,10 @@
         var pick = e.target.closest('[data-media-field-pick]');
         if (pick) {
             var field = fieldOf(pick);
-            if (field) ensureUnique(field);
+            if (field) {
+                ensureUnique(field);
+                sendValue(field, pick);
+            }
             return;   // core.js opens the window
         }
         var clearBtn = e.target.closest('[data-media-field-clear]');

@@ -209,6 +209,83 @@
 .dms-pick__meta   { color: var(--dms-media-muted); font-size: 1rem; }
 .dms-pick__reason { color: var(--dms-media-warn);  font-size: 1rem; white-space: normal; }
 
+// ── the picker of ONE folder (`_pickSlot`): two tabs, no tree ──
+// The tabs stand in the window, not in a toolbar: they carry the line under them themselves.
+.dms-pick__tabs {
+    margin-bottom: .75rem;
+    border-bottom: 1px solid var(--dms-media-line);
+
+    > a {
+        margin-bottom: -1px;
+        padding-block: .5rem;
+    }
+}
+.dms-pick__up { color: var(--dms-media-muted); }
+
+// «Aus dem Drive»: the tile is no button — its picture and its info button open the enlargement.
+.dms-pick__item:has(.dms-pick__take) { cursor: default; }
+.dms-pick__take {
+    display:    block;
+    min-width:  0;
+    padding:    0;
+    border:     0;
+    background: none;
+    color:      inherit;
+    font:       inherit;
+    text-align: left;
+    cursor:     pointer;
+}
+.dms-pick__line {
+    display:     flex;
+    align-items: center;
+    gap:         .3rem;
+    min-width:   0;
+}
+.dms-pick__info {
+    display:       grid;
+    flex:          none;
+    place-items:   center;
+    width:         1.6rem;
+    height:        1.6rem;
+    padding:       0;
+    border:        0;
+    border-radius: calc(var(--dms-media-radius) - 3px);
+    background:    none;
+    color:         var(--dms-media-muted);
+    cursor:        pointer;
+
+    svg { width: 1.1rem; height: 1.1rem; }
+}
+.dms-pick__take:focus-visible,
+.dms-pick__info:focus-visible {
+    outline:        2px solid var(--dms-media-accent);
+    outline-offset: 2px;
+}
+
+// The enlargement: the host's small search panel (`.be-list__find-pop`), as wide as the preview `m`.
+// `:popover-open`: a `display` on the closed one would show it.
+.dms-pick__zoom { width: min(32rem, calc(100vw - 2rem)); }
+.dms-pick__zoom:popover-open {
+    display:       grid;
+    justify-items: start;
+    gap:           .5rem;
+    margin-top:    8vh;
+    overflow-wrap: anywhere;
+}
+.dms-pick__zoom::backdrop { background: none; }
+.dms-pick__large {
+    display:       block;
+    max-width:     100%;
+    max-height:    60vh;
+    border-radius: calc(var(--dms-media-radius) - 3px);
+}
+.dms-pick__facts {
+    display:     flex;
+    flex-wrap:   wrap;
+    align-items: center;
+    gap:         .75rem;
+}
+
 // A phone: the tree above the grid, short.
 @media (max-width: 767px) {
     .dms-pick__body { grid-template-columns: minmax(0, 1fr); }

@@ -26,7 +26,14 @@ use Z77\Module\Dms\Images\Metadata\ExifOrientation;
 use Z77\Module\Dms\Images\UploadTypes;
 use Z77\Module\Dms\Images\VariantSpec;
 use Z77\Module\Dms\Entities\Document;
+use Z77\Module\Dms\Types\FolderRule;
+use Z77\Module\Dms\Types\FolderRules;
+use Z77\Module\Dms\Types\FolderTypeList;
 use Z77\Module\Dms\ValueObjects\ActivityEvent;
+use Z77\Module\Dms\Videos\Mp4Probe;
+use Z77\Module\Dms\Videos\VideoFile;
+use Z77\Module\Dms\Videos\VideoSet;
+use Z77\Module\Dms\Videos\VideoType;
 use Z77\Shared\Libraries\Convention\Naming;
 use Z77\Shared\ValueObjects\UploadedFile;
 
@@ -48,19 +55,30 @@ use Z77\Shared\ValueObjects\UploadedFile;
  * document and the public copy of the original agree (`MediaBlockRenderer`'s proportion check).
  * The stored original itself is never changed.
  *
- * **Image types** (DMS-IMAGE-OUT-001, image-tool-bauplan §8): when the resolved profile names a
- * `format` and the file is a still JPEG, PNG or WebP, the four byte paths ({@see save},
- * {@see saveFromUpload}, {@see replace}, {@see replaceFromUpload}) probe the file BEFORE anything is
- * stored (above the pixel limit, or transparent into a JPG type: refused with the reason), store
- * document and original as today, make the Drive previews `s` / `m` with GD as today, then the
+ * **The folder's list** (DMS-FOLDER-KEY-001, folder-key-bauplan §3): a folder the project's config
+ * gives a list of types takes these and refuses everything else — here, on all four byte paths
+ * ({@see save}, {@see saveFromUpload}, {@see replace}, {@see replaceFromUpload}), before anything is
+ * stored. The file's content decides which type it gets ({@see listedImageType()},
+ * {@see saveSingleVideo()}), never a request. A folder without a list refuses nothing and follows its
+ * profile ({@see FolderRule}).
+ *
+ * **Image types** (DMS-IMAGE-OUT-001, image-tool-bauplan §8): a still JPEG, PNG or WebP that gets a
+ * type (a profile with `format`) is probed BEFORE anything is stored (above the pixel limit, or
+ * transparent into a JPG type: refused with the reason); document and original are stored as today,
+ * the Drive previews `s` / `m` made with GD as today, then the
  * type's sizes with `z77/imaging` from the stored original's PATH ({@see ImageTypeRenderer}, every
  * output through the metadata stripper) — under the installation's {@see ComputationLock}. A
  * differing aspect is cropped from the centre and marked; a failed computation leaves original
- * and previews and no half set («Fassungen fehlen», {@see imageFailure()}). In such a folder
- * «Originalbild unverändert ausliefern» is ignored and a new slug is unique regardless of the
- * extension (§9, Q8). Every other file of the folder (GIF, SVG, animated, a video's poster) gets
- * the full `admin` ladder, as without a project profile. Without `format` none of this runs —
- * byte for byte as before.
+ * and previews and no half set («Fassungen fehlen», {@see imageFailure()}). «Originalbild
+ * unverändert ausliefern» is ignored there and a new slug is unique regardless of the
+ * extension (§9, Q8). Where the type is only the partition's `default` (no list), every other file
+ * (GIF, SVG, animated, a video's poster) gets the full `admin` ladder, as without a project profile.
+ * Without `format` none of this runs — byte for byte as before.
+ *
+ * **Video types** (DMS-VIDEO-TYPE-001, video-type-bauplan §8): an MP4 into a list with video types is
+ * probed and stored as a set of one ({@see saveSingleVideo()}) or refused. An existing display video
+ * is never replaced through the byte paths, because they empty the whole blob directory
+ * ({@see assertReplaceable()}). Sets of several files: {@see saveVideoSet()}, {@see changeVideoSet()}.
  *
  * Not a DI singleton (placement decision B): the consumer builds it once via
  * {@see create()}; the constructor stays explicit for isolated testing.
@@ -95,6 +113,8 @@ final class SaveService
         // reads their config or touches var/lib/dms.
         private ?ImageTypeRenderer $renderer = null,
         private ?ComputationLock $lock = null,
+        // Reads its configs on first use too: the public delivery builds this service and never asks for a type.
+        private ?FolderRules $rules = null,
     ) {}
 
     public static function create(): self
@@ -106,6 +126,12 @@ final class SaveService
             GdImageProcessor::fromConfig(),
             UploadTypes::fromConfig(),
         );
+    }
+
+    /** What a folder takes and which profile its pictures follow, resolved with this service's profiles. */
+    public function folderRules(): FolderRules
+    {
+        return $this->rules ??= new FolderRules($this->em, $this->profiles);
     }
 
     /** Whether the document was stored in this process as an image type with «Bilder einzeln anpassen» on. */
@@ -134,11 +160,27 @@ final class SaveService
         $this->assertFolderTarget($req->folderId);
 
         $ext  = strtolower(pathinfo($req->originalName, PATHINFO_EXTENSION));
+        $rule = $this->folderRules()->of($req->folderId);
+        if ($rule->list !== null) {
+            $copy = $this->tempCopy($bytes);
+            try {
+                if ($rule->list->videoTypes !== [] && FolderTypeList::isVideoName($req->originalName)) {
+                    return $this->saveSingleVideo($rule->list, new UploadedFile($req->originalName, $copy, strlen($bytes)), $req, null, false);
+                }
+                $type = $this->listedImageType($rule->list, $req, $copy);
+
+                return $this->typed($copy, $type, $req->imageChoice, $req->adjustEach,
+                    fn (?array $typed): Document => $this->storeBytes($bytes, $req, $ext, DocumentKind::Image, $type, $typed));
+            } finally {
+                @unlink($copy);
+            }
+        }
+
         $kind = $this->types->kindFor($req->mimeType, $ext);
         if ($kind === null) {
             throw new \RuntimeException("SaveService: file type '{$req->mimeType}' is not allowed.");
         }
-        $profile = $this->resolveProfile($req);
+        $profile = $this->resolveProfile($req, $rule);
         $type    = $kind->hasImageVariants() ? $this->imageTypeOf($profile, $req->mimeType) : null;
         if ($type === null) {
             return $this->storeBytes($bytes, $req, $ext, $kind, $profile, null);
@@ -207,15 +249,18 @@ final class SaveService
         if ($kind->hasImageVariants()) {
             $orientation = $this->orientationOf($id, $ext, $req->mimeType);
             $turned      = $this->orientDimensions($doc, $orientation);
+            $doc->setTransparent($this->transparencyOf($id, $ext, $req->mimeType));
             $variants    = $typed !== null
                 ? $this->imageTypeVariants($doc, $bytes, $orientation, $typed, $req->createdBy)
                 : $this->generateVariants($id, $ext, $bytes, $this->legacySpecs($profile, $showOriginal), $orientation);
-            if ($variants !== [] || $turned || $typed !== null) {
+            if ($variants !== [] || $turned || $typed !== null || $doc->getTransparent() !== null) {
                 $doc->setVariants($variants);
                 $doc->setUpdatedAt(gmdate('c'));
                 $this->em->persist($doc);
                 $this->em->flush();
             }
+        } else {
+            $this->addPoster($doc, $kind, $req, $profile, $showOriginal);
         }
 
         ActivityLog::document($req->source === 'generated' ? ActivityEvent::DOCUMENT_GENERATED : ActivityEvent::DOCUMENT_UPLOADED, (int) $id, $req->folderId);
@@ -241,11 +286,22 @@ final class SaveService
         $this->assertFolderTarget($req->folderId);
 
         $ext  = strtolower(pathinfo($req->originalName, PATHINFO_EXTENSION));
+        $rule = $this->folderRules()->of($req->folderId);
+        if ($rule->list !== null) {
+            if ($rule->list->videoTypes !== [] && FolderTypeList::isVideoName($req->originalName)) {
+                return $this->saveSingleVideo($rule->list, $file, $req, $checksum, $isHttpUpload);
+            }
+            $type = $this->listedImageType($rule->list, $req, $file->tmpPath);
+
+            return $this->typed($file->tmpPath, $type, $req->imageChoice, $req->adjustEach,
+                fn (?array $typed): Document => $this->storeUpload($file, $req, $checksum, $isHttpUpload, $ext, DocumentKind::Image, $type, $typed));
+        }
+
         $kind = $this->types->kindFor($req->mimeType, $ext);
         if ($kind === null) {
             throw new \RuntimeException("SaveService: file type '{$req->mimeType}' is not allowed.");
         }
-        $profile = $this->resolveProfile($req);
+        $profile = $this->resolveProfile($req, $rule);
         $type    = $kind->hasImageVariants() ? $this->imageTypeOf($profile, $req->mimeType) : null;
         if ($type === null) {
             return $this->storeUpload($file, $req, $checksum, $isHttpUpload, $ext, $kind, $profile, null);
@@ -283,7 +339,11 @@ final class SaveService
         $doc->setShowOriginal($showOriginal);
         $doc->setProfile($profile?->name); // the RESOLVED profile (auto or explicit)
         $doc->setRetentionUntil($req->retentionUntil);
-        $doc->setMeta($req->meta);
+        $doc->setMeta($req->copyOf === null ? $req->meta : ['copiedFrom' => (int) $req->copyOf->getId()] + $req->meta);
+        if ($req->copyOf !== null) {
+            $doc->setAlt($req->copyOf->getAltMap());
+            $doc->setCaption($req->copyOf->getCaptionMap());
+        }
         $doc->setOwnerId($req->ownerId ?? $req->createdBy);
         $doc->setActive($req->active);
         $doc->setSortKey($this->em->getRepository(Document::class)->nextSortKey($req->folderId)); // manual order: append
@@ -318,36 +378,25 @@ final class SaveService
             // to display orientation; the dimensions follow.
             $orientation = $this->orientationOf($id, $ext, $req->mimeType);
             $turned      = $this->orientDimensions($doc, $orientation);
+            $doc->setTransparent($this->transparencyOf($id, $ext, $req->mimeType));
             $variants    = $typed !== null
                 ? $this->imageTypeVariants($doc, null, $orientation, $typed, $req->createdBy)
                 : $this->variantsFromStoredOriginal($id, $ext, $this->legacySpecs($profile, $showOriginal), $orientation);
-            if ($variants !== [] || $turned || $typed !== null) {
+            if ($variants !== [] || $turned || $typed !== null || $doc->getTransparent() !== null) {
                 $doc->setVariants($variants);
                 $doc->setUpdatedAt(gmdate('c'));
                 $this->em->persist($doc);
                 $this->em->flush();
             }
-        } elseif ($req->posterBytes !== null && $kind->acceptsPoster()) {
-            // Video poster (P4): the ONE client image is the pixel source — run it through
-            // the SAME `s/m/l/xl` pipeline as an image, and take the document's dimensions
-            // from it. The variant blobs land under this video's id (`<id>/s.jpg` next to
-            // `orig.mp4`); delivery + thumbnail then work exactly like an image. In an
-            // image-type folder a poster is not computed as the type: the `admin` ladder.
-            $variants = $this->generateVariants($id, 'jpg', $req->posterBytes, $this->legacySpecs($profile, $showOriginal));
-            $size     = @getimagesizefromstring($req->posterBytes);
-            if ($size !== false) {
-                $doc->setWidth($size[0] ?? null);
-                $doc->setHeight($size[1] ?? null);
-            }
-            if ($variants !== [] || $size !== false) {
-                $doc->setVariants($variants);
-                $doc->setUpdatedAt(gmdate('c'));
-                $this->em->persist($doc);
-                $this->em->flush();
-            }
+        } else {
+            $this->addPoster($doc, $kind, $req, $profile, $showOriginal);
         }
 
-        ActivityLog::document(ActivityEvent::DOCUMENT_UPLOADED, $id, $req->folderId);
+        if ($req->copyOf !== null) {
+            ActivityLog::document(ActivityEvent::DOCUMENT_COPIED, $id, $req->folderId, sourceDocumentId: (int) $req->copyOf->getId());
+        } else {
+            ActivityLog::document(ActivityEvent::DOCUMENT_UPLOADED, $id, $req->folderId);
+        }
 
         return $doc;
     }
@@ -359,18 +408,28 @@ final class SaveService
      * `$isHttpUpload` as in {@see saveFromUpload}.
      *
      * An image type: the new picture gets the centre crop again (marked), the person's format,
-     * quality and sharpening are kept (§15 Q4).
+     * quality and sharpening are kept (§15 Q4). In a folder with a list the entry keeps its type
+     * while the list has it; a file the list does not take is refused here too.
      *
      * @throws \RuntimeException when the new MIME type is not allowlisted or the temp file is unreadable, or an image-type refusal
      */
     public function replaceFromUpload(Document $doc, UploadedFile $file, SaveRequest $req, ?string $checksum = null, bool $isHttpUpload = true): Document
     {
+        $this->assertReplaceable($doc);
         $ext  = $doc->getExt();
+        $rule = $this->folderRules()->of($doc->getFolderId());
+        if ($rule->list !== null) {
+            $type = $this->listedImageType($rule->list, $req, $file->tmpPath, $doc->getProfile());
+
+            return $this->typed($file->tmpPath, $type, $req->imageChoice ?? $this->storedChoice($doc), $req->adjustEach,
+                fn (?array $typed): Document => $this->replaceUpload($doc, $file, $req, $checksum, $isHttpUpload, $ext, DocumentKind::Image, $type, $typed));
+        }
+
         $kind = $this->types->kindFor($req->mimeType, $ext);
         if ($kind === null) {
             throw new \RuntimeException("SaveService: file type '{$req->mimeType}' is not allowed.");
         }
-        $profile = $this->resolveProfile($req);
+        $profile = $this->resolveProfile($req, $rule);
         $type    = $kind->hasImageVariants() ? $this->imageTypeOf($profile, $req->mimeType) : null;
         if ($type === null) {
             return $this->replaceUpload($doc, $file, $req, $checksum, $isHttpUpload, $ext, $kind, $profile, null);
@@ -405,10 +464,8 @@ final class SaveService
         $this->blob->delete($id);
         $this->blob->putFile($id, BlobStorage::ORIGINAL, $ext, $file->tmpPath, $isHttpUpload);
 
-        // TODO poster on overwrite (P4): a re-uploaded video drops its old poster variants and
-        // gets none back here. Applying `$req->posterBytes` on the overwrite path is optional
-        // for the first cut — wire it the same way as `saveFromUpload` when needed.
         $variants = [];
+        $doc->setTransparent($kind->hasImageVariants() ? $this->transparencyOf($id, $ext, $req->mimeType) : null);
         if ($kind->hasImageVariants()) {
             $orientation = $this->orientationOf($id, $ext, $req->mimeType);
             if ($w !== null && $h !== null) {
@@ -423,6 +480,9 @@ final class SaveService
                 $variants = $this->variantsFromStoredOriginal($id, $ext, $this->legacySpecs($profile, $showOriginal), $orientation);
                 $this->dropImageRecordIn($doc, $profile);
             }
+        } else {
+            // The old poster went with the blobs: it showed the old video.
+            [$variants, $w, $h] = $this->posterVariants($id, $kind, $req, $profile, $showOriginal);
         }
 
         $doc->setMimeType($req->mimeType);
@@ -439,6 +499,50 @@ final class SaveService
         ActivityLog::document(ActivityEvent::DOCUMENT_OVERWRITTEN, $id, $doc->getFolderId());
 
         return $doc;
+    }
+
+    /**
+     * The poster of a video (P4), the same on every byte path (DMS-POSTER-GEN-001): the ONE
+     * supplied image is the pixel source — it runs through the SAME `s/m/l/xl` pipeline as an
+     * image, and the document's dimensions are the poster's. The variant blobs land under the
+     * video's id (`<id>/s.jpg` next to `orig.mp4`); delivery + thumbnail then work exactly like
+     * an image. In an image-type folder a poster is not computed as the type: the `admin` ladder.
+     *
+     * Nothing (`[[], null, null]`) without a poster, for a kind that takes none, and for bytes
+     * that are no picture — a bad poster never fails the video.
+     *
+     * @return array{0: array<string, array{w:int,h:int,bytes:int}>, 1: ?int, 2: ?int} variants, width, height
+     */
+    private function posterVariants(int $id, DocumentKind $kind, SaveRequest $req, ?ImageProfile $profile, bool $showOriginal): array
+    {
+        if ($req->posterBytes === null || !$kind->acceptsPoster()) {
+            return [[], null, null];
+        }
+        $size = @getimagesizefromstring($req->posterBytes);
+        if ($size === false) {
+            return [[], null, null];
+        }
+
+        return [
+            $this->generateVariants($id, 'jpg', $req->posterBytes, $this->legacySpecs($profile, $showOriginal)),
+            $size[0],
+            $size[1],
+        ];
+    }
+
+    /** {@see posterVariants()} for a NEW document, whose record is already flushed (its id is the blob key). */
+    private function addPoster(Document $doc, DocumentKind $kind, SaveRequest $req, ?ImageProfile $profile, bool $showOriginal): void
+    {
+        [$variants, $w, $h] = $this->posterVariants((int) $doc->getId(), $kind, $req, $profile, $showOriginal);
+        if ($w === null) {
+            return;
+        }
+        $doc->setWidth($w);
+        $doc->setHeight($h);
+        $doc->setVariants($variants);
+        $doc->setUpdatedAt(gmdate('c'));
+        $this->em->persist($doc);
+        $this->em->flush();
     }
 
     /**
@@ -481,12 +585,26 @@ final class SaveService
      */
     public function replace(Document $doc, string $bytes, SaveRequest $req): Document
     {
+        $this->assertReplaceable($doc);
         $ext  = $doc->getExt();
+        $rule = $this->folderRules()->of($doc->getFolderId());
+        if ($rule->list !== null) {
+            $copy = $this->tempCopy($bytes);
+            try {
+                $type = $this->listedImageType($rule->list, $req, $copy, $doc->getProfile());
+
+                return $this->typed($copy, $type, $req->imageChoice ?? $this->storedChoice($doc), $req->adjustEach,
+                    fn (?array $typed): Document => $this->replaceBytes($doc, $bytes, $req, $ext, DocumentKind::Image, $type, $typed));
+            } finally {
+                @unlink($copy);
+            }
+        }
+
         $kind = $this->types->kindFor($req->mimeType, $ext);
         if ($kind === null) {
             throw new \RuntimeException("SaveService: file type '{$req->mimeType}' is not allowed.");
         }
-        $profile = $this->resolveProfile($req);
+        $profile = $this->resolveProfile($req, $rule);
         $type    = $kind->hasImageVariants() ? $this->imageTypeOf($profile, $req->mimeType) : null;
         if ($type === null) {
             return $this->replaceBytes($doc, $bytes, $req, $ext, $kind, $profile, null);
@@ -517,6 +635,7 @@ final class SaveService
         $doc->setWidth(null);
         $doc->setHeight(null);
         $variants = [];
+        $doc->setTransparent($kind->hasImageVariants() ? $this->transparencyOf($id, $ext, $req->mimeType) : null);
         if ($kind->hasImageVariants()) {
             $orientation = $this->orientationOf($id, $ext, $req->mimeType);
             $size        = @getimagesizefromstring($bytes);
@@ -532,6 +651,10 @@ final class SaveService
                 $variants = $this->generateVariants($id, $ext, $bytes, $this->legacySpecs($profile, $showOriginal), $orientation);
                 $this->dropImageRecordIn($doc, $profile);
             }
+        } else {
+            [$variants, $w, $h] = $this->posterVariants($id, $kind, $req, $profile, $showOriginal);
+            $doc->setWidth($w);
+            $doc->setHeight($h);
         }
 
         $doc->setMimeType($req->mimeType);
@@ -567,6 +690,7 @@ final class SaveService
             meta: $req->meta,
             ownerId: $req->ownerId,
             active: $req->active,
+            posterBytes: $req->posterBytes,
             imageChoice: $req->imageChoice,
             adjustEach: $req->adjustEach,
         ));
@@ -582,7 +706,7 @@ final class SaveService
 
     /**
      * Recompute the image variants of an EXISTING document from its stored original, by the
-     * rules as they stand now: the folder's effective profile (as for a new upload), the
+     * rules as they stand now: the profile the folder gives this picture ({@see FolderRule}), the
      * installation quality, the variant's own `q`, progressive JPEG (DMS-VARIANT-QUALITY-001).
      * The original, the document's identity, its address and its checksum stay untouched.
      *
@@ -594,8 +718,8 @@ final class SaveService
      * and writes nothing. With `$apply` false nothing is written at all (the trial run).
      * When nothing can be generated (`skipped`), the stored variants stay as they are.
      *
-     * **Image types** (DMS-IMAGE-OUT-001, §8): an eligible picture in a folder whose effective
-     * profile names a `format` is decided by its RECORD, not its bytes — same profile, every size
+     * **Image types** (DMS-IMAGE-OUT-001, §8): an eligible picture that follows an image type — its
+     * own while the folder's list has it, else the one its shape speaks for — is decided by its RECORD, not its bytes — same profile, every size
      * with the size, `ext`, `q` and `sharpen` the three levels give now (the stored choice
      * included), no surplus row, the best engine's NAME and `Imaging::PIPELINE` as recorded. An
      * engine version update or a copy on another machine rewrites nothing and moves no `?v=`
@@ -633,7 +757,15 @@ final class SaveService
         if ($kind === null || !$kind->hasImageVariants()) {
             return $result(self::REBUILD_NOT_IMAGE);
         }
-        $profile = $this->effectiveProfile($doc->getFolderId());
+        $rule = $this->folderRules()->of($doc->getFolderId());
+        if ($rule->list !== null && $rule->list->imageTypes === []) {
+            // It lay there before the list came: it keeps its sizes, no image type applies there and
+            // the Drive ladder would take them away.
+            return $result(self::REBUILD_SKIPPED, [], 'the folder\'s list has no image type');
+        }
+        // The shape is read from the file: a record from before the EXIF orientation may name the unturned size.
+        $path    = $rule->list !== null ? $this->blob->path($id, BlobStorage::ORIGINAL, $ext) : null;
+        $profile = $rule->imageProfileFor($doc, $path !== null ? $this->displaySize($path, $doc->getMimeType()) : null);
 
         $type = !$doc->showOriginal() ? $this->imageTypeOf($profile, $doc->getMimeType()) : null;
         if ($type !== null) {
@@ -771,7 +903,7 @@ final class SaveService
         $renderer = $this->renderer();
         $settings = $renderer->settings($type, $choice);
         // A transparent picture into a JPG type (§15 Q2): never flattened silently. It keeps its
-        // state («Fassungen fehlen» or «Bildtyp des Ordners geändert») until a person picks PNG
+        // state («Fassungen fehlen» or «Typ passt nicht zum Ordner») until a person picks PNG
         // or WebP in «Bild anpassen».
         if ($settings->format === 'jpg' && $alpha && $this->isTransparent($path)) {
             return $result(self::REBUILD_SKIPPED, [], 'transparent picture into jpg: waits for «Bild anpassen»');
@@ -925,13 +1057,380 @@ final class SaveService
     }
 
     /**
-     * The folder's effective image profile as the save path resolves it for a new upload: the
-     * folder's own or inherited assignment, else the partition's `default`, else none. The marks
-     * ({@see \Z77\Module\Dms\Images\ImageMarks}) and a move compare the document's `profile` with it.
+     * The image type a picture gets in a folder with a list, judged from the file before anything is
+     * stored: a still JPEG, PNG or WebP by its content, the type by its shape in display orientation.
+     *
+     * @param string      $path the file as it arrived
+     * @param string|null $own  the type of the entry it replaces: kept while the list has it
+     * @throws \RuntimeException the list does not take it, with what it takes; above the pixel limit
      */
-    public function effectiveProfile(?int $folderId): ?ImageProfile
+    private function listedImageType(FolderTypeList $list, SaveRequest $req, string $path, ?string $own = null): ImageProfile
     {
-        return $this->resolveProfile(new SaveRequest(originalName: '', mimeType: '', folderId: $folderId));
+        $kind = $list->takes($req->originalName, $req->mimeType) && !FolderTypeList::isVideoName($req->originalName)
+            ? $this->types->kindFor($req->mimeType, strtolower(pathinfo($req->originalName, PATHINFO_EXTENSION)))
+            : null;
+        $size = $kind === DocumentKind::Image && $this->inspect($path, refuse: true) !== null ? $this->displaySize($path, $req->mimeType) : null;
+        $type = $size === null ? null : match (true) {
+            $req->profile !== null                       => $list->imageTypes[$req->profile] ?? null, // trusted code naming one
+            isset($list->imageTypes[(string) $own])      => $list->imageTypes[(string) $own],
+            default                                      => $list->imageTypeFor(...$size),
+        };
+
+        return $type ?? throw new \RuntimeException($list->refusal());
+    }
+
+    /**
+     * The byte replace of a document empties its whole blob directory: a display video would lose every
+     * other size.
+     *
+     * @throws \RuntimeException
+     */
+    private function assertReplaceable(Document $doc): void
+    {
+        if ($doc->isDisplayVideo()) {
+            throw new \RuntimeException(self::displayVideoRefusal($doc->getDisplayName()));
+        }
+    }
+
+    /** What an ordinary overwrite of a display video answers. */
+    public static function displayVideoRefusal(string $name): string
+    {
+        return "«{$name}» ist ein Video mit Videotyp. Seine Dateien werden über «Video zuordnen» ersetzt.";
+    }
+
+    /**
+     * Why a stored document may not move into a folder, or null (folder-key-bauplan §3.3). A folder
+     * without a list takes everything. With one: a display video whose type the list has (the server
+     * converts none), and every still picture when it has image types — a type the list does not have
+     * is computed anew as the one the picture's shape speaks for.
+     */
+    public function moveRefusal(Document $doc, int $folderId): ?string
+    {
+        $rule = $this->folderRules()->of($folderId);
+        if ($rule->list === null) {
+            return null;
+        }
+        if ($doc->isDisplayVideo()) {
+            return $rule->videoTypeFor($doc) !== null ? null : $rule->list->refusal();
+        }
+        $path = $rule->imageProfileFor($doc) !== null ? $this->blob->path((int) $doc->getId(), BlobStorage::ORIGINAL, $doc->getExt()) : null;
+
+        return $path !== null && $this->inspect($path, refuse: false) !== null ? null : $rule->list->refusal();
+    }
+
+    /**
+     * One file into a list with video types without the window (no script, an importer, a module):
+     * probed, and stored under the type and size its dimensions speak for ({@see FolderTypeList::videoTypeFor()},
+     * {@see VideoType::sizeFor()}), without a poster. The probe decides, not the sniffed MIME.
+     *
+     * @throws \RuntimeException no MP4, or it fits no size (nothing stored)
+     */
+    private function saveSingleVideo(FolderTypeList $list, UploadedFile $file, SaveRequest $req, ?string $checksum, bool $isHttpUpload): Document
+    {
+        $info = Mp4Probe::probe($file->tmpPath);
+        $type = $list->videoTypeFor([$info]);
+        if ($type === null) {
+            throw new \RuntimeException($list->refusal($list->videoReasons($info)));
+        }
+        $size = (string) $type->sizeFor($info->width, $info->height);
+
+        return $this->saveVideoSet($type, [$size => VideoFile::of($file, $info, $checksum, null, $isHttpUpload)], $req);
+    }
+
+    /**
+     * Store a NEW display video (video-type-bauplan §6): one document, the file with the most pixels as
+     * its original, every other size as a variant, the posters computed. The files are MOVED. The
+     * caller has judged every file for its size and checked the frames ({@see VideoTypeService}). When a
+     * write fails the record goes again and the files return to where they waited.
+     *
+     * @param array<string, VideoFile> $files size of the type => its file, at least one
+     * @param SaveRequest $req folder, display name, owner, source …; its file name, MIME, profile and poster are not read
+     * @param float|null $posterAt the second the frames were taken at
+     * @throws \Z77\Module\Dms\Images\ComputationBusy
+     */
+    public function saveVideoSet(VideoType $type, array $files, SaveRequest $req, ?float $posterAt = null): Document
+    {
+        $this->assertFolderTarget($req->folderId);
+        $leading = self::leadingOf($files);
+
+        return $this->lock()->run(function () use ($type, $files, $req, $posterAt, $leading): Document {
+            $lead    = $files[$leading];
+            $posters = $this->renderVideoPosters($type, $files, $leading);
+            $name    = $req->displayName !== '' ? $req->displayName : $lead->name;
+            $now     = gmdate('c');
+
+            $doc = new Document();
+            $doc->setFolderId($req->folderId);
+            $doc->setDisplayName($name);
+            $doc->setSource($req->source);
+            $doc->setRetentionUntil($req->retentionUntil);
+            $doc->setMeta($req->meta);
+            $doc->setOwnerId($req->ownerId ?? $req->createdBy);
+            $doc->setActive($req->active);
+            $doc->setSortKey($this->em->getRepository(Document::class)->nextSortKey($req->folderId));
+            // The name is a person's text («Version 2.1»): only a real file extension is dropped from it.
+            $doc->setSlug($this->uniqueSlug(preg_replace(['/\.mp4$/iD', '#[/\\\\]#'], ['', ' '], $name) . '.' . VideoSet::EXT, $req->folderId, VideoSet::EXT, $this->folderRules()->of($req->folderId)->slugIgnoresExt()));
+            $doc->setCreatedBy($req->createdBy);
+            $doc->setCreatedAt($now);
+            $doc->setUpdatedAt($now);
+            $this->describeLeadingFile($doc, $lead);
+            $variants = array_map(static fn ($pv): array => $pv->toMeta(), $posters);
+            foreach ($files as $size => $file) {
+                if ($size !== $leading) {
+                    $variants[$size] = self::videoRow($file);
+                }
+            }
+            $doc->setVariants($variants);
+            $doc->setProfile($type->name);
+            $doc->setVideo([
+                'leading'  => $leading,
+                'names'    => array_map(static fn (VideoFile $file): string => $file->name, $files),
+                'posterAt' => $posters !== [] ? $posterAt : null,
+                'by'       => $req->createdBy,
+                'at'       => self::editStamp(),
+            ]);
+            $this->em->persist($doc);
+            $this->em->flush();
+            $id = (int) $doc->getId();
+
+            $moved = [];
+            try {
+                foreach ($posters as $variant => $pv) {
+                    $this->blob->put($id, (string) $variant, $pv->ext, $pv->bytes);
+                }
+                foreach ($files as $size => $file) {
+                    $variant = $size === $leading ? BlobStorage::ORIGINAL : (string) $size;
+                    $this->blob->putFile($id, $variant, VideoSet::EXT, $file->path, $file->isHttpUpload);
+                    $moved[$variant] = $file->path;
+                }
+            } catch (\Throwable $e) {
+                foreach ($moved as $variant => $path) {
+                    $stored = $this->blob->path($id, $variant, VideoSet::EXT);
+                    if ($stored !== null && !is_file($path)) {
+                        @rename($stored, $path);
+                    }
+                }
+                $this->blob->delete($id);
+                $this->em->remove($doc);
+                throw $e;
+            }
+
+            ActivityLog::document($req->source === 'generated' ? ActivityEvent::DOCUMENT_GENERATED : ActivityEvent::DOCUMENT_UPLOADED, $id, $req->folderId);
+
+            return $doc;
+        });
+    }
+
+    /**
+     * Change the files of a stored display video (video-type-bauplan §6): afterwards the set is exactly
+     * `$assignment`. A stored file is named by the size it fills now and stays, or changes its size
+     * name; a {@see VideoFile} is added or takes the place of what was there; a size that is not named
+     * goes with its poster. Identity, slug and access stay.
+     *
+     * The leading file never goes away silently: `$leading` is the size the stored original fills
+     * from now on, or the size whose NEW file replaces it in place. The caller has judged every file,
+     * asked for the right, compared the stamp under the lock and passes the size.
+     *
+     * @param array<string, VideoFile|string> $assignment size => a new file, or the stored size it is taken from
+     * @param \Closure(Document): void $beforeWrite drops the static copies BEFORE the variant map changes
+     * @throws \RuntimeException a stored file is missing (nothing written)
+     */
+    public function changeVideoSet(Document $doc, VideoType $type, array $assignment, string $leading, ?float $posterAt, ?int $by, \Closure $beforeWrite): void
+    {
+        $set = VideoSet::of($doc);
+        if ($set === null || !isset($assignment[$leading])
+            || (is_string($assignment[$leading]) && $assignment[$leading] !== $set->leading)
+            || (!is_string($assignment[$leading]) && in_array($set->leading, $assignment, true))) {
+            throw new \LogicException('SaveService: the leading file of a video set must stay or be replaced.');
+        }
+
+        $this->lock()->run(function () use ($doc, $set, $type, $assignment, $leading, $posterAt, $by, $beforeWrite): void {
+            $id      = (int) $doc->getId();
+            $old     = $doc->getVariants();
+            $new     = array_filter($assignment, 'is_object');
+            $posters = $this->renderVideoPosters($type, $new, $leading);
+            $metas   = [];
+            $moves   = []; // [from, to, ext] of stored blobs whose size gets another name
+            $names   = [];
+            foreach ($assignment as $size => $source) {
+                if (is_object($source)) {
+                    $names[$size] = $source->name;
+                    if ($size !== $leading) {
+                        $metas[$size] = self::videoRow($source);
+                    }
+                    continue;
+                }
+                $names[$size] = $set->files[$source]['name'];
+                $blobs = [VideoSet::POSTER_PREFIX . $source => VideoSet::POSTER_PREFIX . $size];
+                if ($size !== $leading) {
+                    $blobs[$source] = $size;
+                }
+                foreach ($blobs as $from => $to) {
+                    if (!isset($old[$from])) {
+                        continue;
+                    }
+                    $metas[$to] = $old[$from];
+                    if ($from !== $to) {
+                        $ext = (string) ($old[$from]['ext'] ?? VideoSet::EXT);
+                        if ($this->blob->path($id, (string) $from, $ext) === null) {
+                            throw new \RuntimeException("SaveService: the stored file '{$from}' of document {$id} is missing.");
+                        }
+                        $moves[] = [(string) $from, (string) $to, $ext];
+                    }
+                }
+            }
+            // The Drive previews show the leading file: they stay with it.
+            if (is_string($assignment[$leading])) {
+                $metas += array_intersect_key($old, [ImageProfileRegistry::ADMIN_THUMB => true, ImageProfileRegistry::ADMIN_PREVIEW => true]);
+            }
+
+            $beforeWrite($doc);
+            // Two sizes may exchange their files: first all aside (no size name holds an underscore), then in place.
+            foreach ($moves as [$from, $to, $ext]) {
+                $this->blob->putFile($id, '_' . $to, $ext, (string) $this->blob->path($id, $from, $ext), false);
+            }
+            foreach ($moves as [, $to, $ext]) {
+                $this->blob->putFile($id, $to, $ext, (string) $this->blob->path($id, '_' . $to, $ext), false);
+            }
+            foreach ($new as $size => $file) {
+                $this->blob->putFile($id, $size === $leading ? BlobStorage::ORIGINAL : (string) $size, VideoSet::EXT, $file->path, $file->isHttpUpload);
+            }
+            foreach ($posters as $variant => $pv) {
+                $this->blob->put($id, (string) $variant, $pv->ext, $pv->bytes);
+                $metas[$variant] = $pv->toMeta();
+            }
+
+            if (isset($new[$leading])) {
+                $this->describeLeadingFile($doc, $new[$leading]);
+            }
+            $hasPoster = array_filter(array_keys($metas), static fn ($name): bool => str_starts_with((string) $name, VideoSet::POSTER_PREFIX)) !== [];
+            $doc->setVariants($metas);
+            $doc->setProfile($type->name);
+            $doc->setVideo([
+                'leading'  => $leading,
+                'names'    => $names,
+                'posterAt' => $posters !== [] ? $posterAt : ($hasPoster ? $set->posterAt : null),
+                'by'       => $by,
+                'at'       => self::editStamp(),
+            ]);
+            $this->saveChangedVideo($doc, $old);
+        });
+    }
+
+    /**
+     * Another poster for ONE stored size of a display video; for the leading size the Drive previews
+     * follow. The caller has checked the frame against the stored file, asked for the right and
+     * compared the stamp under the lock.
+     *
+     * @param \Closure(Document): void $beforeWrite as in {@see changeVideoSet()}
+     * @return bool false = the picture could not be computed; nothing was written
+     */
+    public function replaceVideoPoster(Document $doc, VideoType $type, string $size, string $frame, ?float $posterAt, ?int $by, \Closure $beforeWrite): bool
+    {
+        return $this->lock()->run(function () use ($doc, $type, $size, $frame, $posterAt, $by, $beforeWrite): bool {
+            $posters = $this->renderFrame($type, $size, $frame, $size === ($doc->getVideo()['leading'] ?? null));
+            if ($posters === []) {
+                return false;
+            }
+            $beforeWrite($doc);
+            $old   = $doc->getVariants();
+            $metas = $old;
+            foreach ($posters as $variant => $pv) {
+                $this->blob->put((int) $doc->getId(), (string) $variant, $pv->ext, $pv->bytes);
+                $metas[$variant] = $pv->toMeta();
+            }
+            $doc->setVariants($metas);
+            $doc->setVideo(['posterAt' => $posterAt, 'by' => $by, 'at' => self::editStamp()] + $doc->getVideo());
+            $this->saveChangedVideo($doc, $old);
+
+            return true;
+        });
+    }
+
+    /** @param array<string, array<string, mixed>> $old the variant rows before the change */
+    private function saveChangedVideo(Document $doc, array $old): void
+    {
+        $doc->setUpdatedAt(gmdate('c'));
+        $this->em->persist($doc);
+        $this->em->flush();
+        $this->removeStaleBlobs((int) $doc->getId(), VideoSet::EXT, $old, $doc->getVariants());
+        ActivityLog::document(ActivityEvent::DOCUMENT_VIDEO_CHANGED, (int) $doc->getId(), $doc->getFolderId());
+    }
+
+    /**
+     * The file that becomes the original of a new set: the most pixels, then the most bytes.
+     *
+     * @param array<string, VideoFile> $files
+     */
+    public static function leadingOf(array $files): string
+    {
+        $leading = null;
+        foreach ($files as $size => $file) {
+            $rank = [$file->info->width * $file->info->height, $file->bytes];
+            if ($leading === null || $rank > $best) {
+                [$leading, $best] = [(string) $size, $rank];
+            }
+        }
+
+        return $leading ?? throw new \InvalidArgumentException('SaveService: a video set needs at least one file.');
+    }
+
+    /** The document's own fields describe its original, for a display video the leading file. */
+    private function describeLeadingFile(Document $doc, VideoFile $file): void
+    {
+        $doc->setOriginalName($file->name);
+        $doc->setExt(VideoSet::EXT);
+        $doc->setMimeType(VideoSet::MIME);
+        $doc->setKind(DocumentKind::Video->value);
+        $doc->setSizeBytes($file->bytes);
+        $doc->setChecksum($file->sha256);
+        $doc->setWidth($file->info->width);
+        $doc->setHeight($file->info->height);
+    }
+
+    /** @return array{w: int, h: int, bytes: int, ext: string, sum: string} the variant row of a size file */
+    private static function videoRow(VideoFile $file): array
+    {
+        return [
+            'w'     => $file->info->width,
+            'h'     => $file->info->height,
+            'bytes' => $file->bytes,
+            'ext'   => VideoSet::EXT,
+            'sum'   => substr($file->sha256, 0, 8),
+        ];
+    }
+
+    /**
+     * @param array<string, VideoFile> $files
+     * @return array<string, \Z77\Module\Dms\Images\ProcessedVariant> variant name => poster; a file without a usable frame has none
+     */
+    private function renderVideoPosters(VideoType $type, array $files, string $leading): array
+    {
+        $posters = [];
+        foreach ($files as $size => $file) {
+            if ($file->poster !== null) {
+                $posters += $this->renderFrame($type, (string) $size, $file->poster, $size === $leading);
+            }
+        }
+
+        return $posters;
+    }
+
+    /**
+     * The poster of one size, as wide as its frame but at most twice the configured width, and from the
+     * leading file's frame the Drive previews. [] when the picture cannot be computed.
+     *
+     * @return array<string, \Z77\Module\Dms\Images\ProcessedVariant>
+     */
+    private function renderFrame(VideoType $type, string $size, string $frame, bool $leading): array
+    {
+        $dim = @getimagesizefromstring($frame);
+        if ($dim === false || $dim[0] < 1) {
+            return [];
+        }
+        $specs = [new VariantSpec(VideoSet::POSTER_PREFIX . $size, min($dim[0], 2 * $type->sizes[$size]->width))];
+
+        return $this->imageProcessor->generate($frame, 'jpg', $leading ? [...$specs, ...$this->adminPreviewSpecs()] : $specs);
     }
 
     /**
@@ -1097,7 +1596,7 @@ final class SaveService
                 if (!$adjustEach) {
                     throw new \RuntimeException(sprintf(
                         'Bild mit Transparenz: der Bildtyp «%s» speichert JPG ohne Transparenz. Ausweg: «Bilder einzeln anpassen» und PNG oder WebP wählen.',
-                        $type->name,
+                        $type->label(),
                     ));
                 }
                 $compute = false; // stored with original and previews; the adjustment opens at once (stage 5)
@@ -1337,17 +1836,64 @@ final class SaveService
     private function orientationOf(int $id, string $ext, string $mime): int
     {
         $path = $this->blob->path($id, BlobStorage::ORIGINAL, $ext);
-        if ($path === null) {
-            return 1;
-        }
+
+        return $path !== null ? self::orientationIn($path, $mime, "document {$id}") : 1;
+    }
+
+    /** {@see orientationOf()} for a file wherever it lies; `$what` names it in the log. */
+    private static function orientationIn(string $path, string $mime, string $what): int
+    {
         try {
             $orientation = ExifOrientation::read($path, strtolower(trim(explode(';', $mime, 2)[0])));
         } catch (\Throwable $e) {
-            error_log("[dms] orientation of document {$id} not read: " . $e->getMessage());
+            error_log("[dms] orientation of {$what} not read: " . $e->getMessage());
             return 1;
         }
 
         return $orientation >= 1 && $orientation <= 8 ? $orientation : 1;
+    }
+
+    /** The size a picture file is shown at, its orientation applied; null = not readable. @return array{0: int, 1: int}|null */
+    private function displaySize(string $path, string $mime): ?array
+    {
+        $size = @getimagesize($path);
+
+        return $size !== false && $size[0] > 0 && $size[1] > 0
+            ? GdImageProcessor::orientedSize((int) $size[0], (int) $size[1], self::orientationIn($path, $mime, 'a picture'))
+            : null;
+    }
+
+    /**
+     * Whether the stored original has a transparent pixel ({@see Document::getTransparent()}); null =
+     * unknown (no JPEG, PNG or WebP, animated, or this machine could not look).
+     */
+    private function transparencyOf(int $id, string $ext, string $mime): ?bool
+    {
+        $path = ImageTypeRenderer::isEligibleMime($mime) ? $this->blob->path($id, BlobStorage::ORIGINAL, $ext) : null;
+        try {
+            return $path !== null ? Probe::isTransparent($path) : null;
+        } catch (ImagingException) {
+            return null;
+        }
+    }
+
+    /**
+     * Fill {@see Document::getTransparent()} for a picture stored before the field existed (the
+     * rebuild). Nothing is written when it is known or cannot be told.
+     *
+     * @return bool whether it was filled
+     */
+    public function recordTransparency(Document $doc): bool
+    {
+        $transparent = $doc->getTransparent() === null ? $this->transparencyOf((int) $doc->getId(), $doc->getExt(), $doc->getMimeType()) : null;
+        if ($transparent === null) {
+            return false;
+        }
+        $doc->setTransparent($transparent);
+        $this->em->persist($doc);
+        $this->em->flush();
+
+        return true;
     }
 
     /**
@@ -1441,87 +1987,31 @@ final class SaveService
     }
 
     /**
-     * Resolve the project {@see \Z77\Module\Dms\Images\ImageProfile} for a save request.
+     * The profile of a new file in a folder WITHOUT a list.
      *
      * Explicit `$req->profile` keeps the strict semantics: it must exist in the target
      * partition (or be the framework `admin`), otherwise the save throws — a programmatic
      * caller naming a profile expects exactly that set.
      *
-     * `$req->profile === null` means AUTO (the Drive upload and any caller without an
-     * explicit choice): the effective folder profile (the target folder's own
-     * `Folder::$profile`, else the nearest ancestor's — the `deliveryMode` inheritance
-     * pattern) decides, else the partition's `default` profile, else no project profile
-     * (only the `admin` derivatives). Lenient by design: a stale folder assignment (the
-     * config lost the profile later) falls back instead of failing the upload.
-     *
-     * Returns null when no project profile applies (the `admin` set is always added by
-     * {@see legacySpecs} regardless).
+     * `$req->profile === null` means AUTO (the Drive upload and any caller without an explicit
+     * choice): the folder's rule — the assigned legacy profile, its own or the nearest inherited,
+     * else the partition's `default`, else no project profile (null: only the `admin`
+     * derivatives, which {@see legacySpecs} always adds).
      */
-    private function resolveProfile(SaveRequest $req): ?ImageProfile
+    private function resolveProfile(SaveRequest $req, FolderRule $rule): ?ImageProfile
     {
-        [$ident, $folderProfile] = $this->chainInfoOf($req->folderId);
-
-        if ($req->profile !== null) {
-            if ($req->profile === ImageProfileRegistry::ADMIN) {
-                return $this->profiles->admin();
-            }
-            $profile = $ident !== null ? $this->profiles->get($ident, $req->profile) : null;
-            if ($profile === null) {
-                throw new \RuntimeException(
-                    "SaveService: image profile '{$req->profile}' is not defined for partition '"
-                    . ($ident ?? '(unresolved)') . "'."
-                );
-            }
-            return $profile;
+        if ($req->profile === null) {
+            return $rule->profile;
+        }
+        if ($req->profile === ImageProfileRegistry::ADMIN) {
+            return $this->profiles->admin();
         }
 
-        if ($ident === null) {
-            return null;
-        }
-        $profile = $folderProfile !== null ? $this->profiles->get($ident, $folderProfile) : null;
-
-        return $profile ?? $this->profiles->get($ident, ImageProfileRegistry::DEFAULT);
-    }
-
-    /**
-     * Walk the folder chain up to the drive root and collect the two profile-resolution
-     * inputs in one pass: the PARTITION ident (`key ?? slug` of the chain link just below
-     * the root — a keyless human partition is addressed by its slug, the `?key=` mount
-     * pattern) and the EFFECTIVE folder profile (the start folder's own `profile`, else
-     * the nearest ancestor's, partition included). Derived, never stored (ADR-020).
-     *
-     * @return array{0: ?string, 1: ?string} [partitionIdent, effectiveFolderProfile]
-     */
-    private function chainInfoOf(?int $folderId): array
-    {
-        $repo  = $this->em->getRepository(\Z77\Module\Dms\Entities\Folder::class);
-        $index = [];
-        foreach ($repo->findAll() as $folder) {
-            if ($folder->getId() !== null) {
-                $index[$folder->getId()] = $folder;
-            }
-        }
-
-        $cur     = $folderId;
-        $prev    = null;
-        $profile = null;
-        $guard   = \Z77\Module\Dms\Entities\Folder::MAX_CHAIN;
-        while ($cur !== null && $guard-- > 0) {
-            $folder = $index[$cur] ?? null;
-            if ($folder === null) {
-                return [null, null];
-            }
-            if ($folder->getParentId() === null) {
-                // $folder is the drive root; the previous link is the partition.
-                $ident = $prev?->getKey() ?? ($prev !== null && $prev->getSlug() !== '' ? $prev->getSlug() : null);
-                return [$ident, $profile];
-            }
-            $profile ??= $folder->getProfile();
-            $prev = $folder;
-            $cur  = $folder->getParentId();
-        }
-
-        return [null, null];
+        return ($rule->ident !== null ? $this->profiles->get($rule->ident, $req->profile) : null)
+            ?? throw new \RuntimeException(
+                "SaveService: image profile '{$req->profile}' is not defined for partition '"
+                . ($rule->ident ?? '(unresolved)') . "'."
+            );
     }
 
     /**
@@ -1533,10 +2023,10 @@ final class SaveService
      * The base is {@see Naming::toSlug} of the file name (extension dropped); `-2`, `-3`…
      * break a collision (same scheme as folder slugs, {@see FolderController::uniqueSlug}).
      * A punctuation-only name falls back to `datei`. Documents of a different extension in
-     * the same folder do not collide (the leaf disambiguates by ext) — except in a folder whose
-     * effective profile is an image type (`$anyExt`): there every variant carries the type's
+     * the same folder do not collide (the leaf disambiguates by ext) — except where a file gets a
+     * type (`$anyExt`, {@see FolderRule::slugIgnoresExt()}): there every variant carries the type's
      * ext, so `foto.png` beside `foto.jpg` would share `foto.t1100.webp`; the slug is then unique
-     * regardless of the ext (`foto-2`, §15 Q8). Existing addresses never change.
+     * regardless of the ext, across pictures and videos (`foto-2`, §15 Q8). Existing addresses never change.
      */
     private function uniqueSlug(string $name, ?int $folderId, string $ext, bool $anyExt = false): string
     {

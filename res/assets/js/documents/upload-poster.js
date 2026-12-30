@@ -21,7 +21,11 @@ window._Z77 = window._Z77 || {};
 (function () {
     if (!_Z77.upload || !_Z77.upload.provider) return;
 
-    _Z77.upload.provider('dms-poster', function (file) {
+    _Z77.upload.provider('dms-poster', function (file, form) {
+        // A film for a video type gets its posters in the window «Video zuordnen».
+        if (window.Z77ChunkUpload && Z77ChunkUpload.stages(file, form)) {
+            return null;
+        }
         if (!file.type || file.type.indexOf('video/') !== 0) {
             return null;
         }

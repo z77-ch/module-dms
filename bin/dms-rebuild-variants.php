@@ -3,8 +3,8 @@
 /**
  * Recompute the image variants of the documents already in the DMS — a thin wrapper around
  * {@see \Z77\Module\Dms\Services\VariantRebuild} (documents.md DMS-VARIANT-QUALITY-001). Use it
- * after `dmsConfig['imageVariantQuality']`, a profile's sizes or `q`, or a folder's profile
- * changed, once after the update that made JPEG variants progressive, and once after the update
+ * after `dmsConfig['imageVariantQuality']`, a profile's sizes or `q`, a folder's types
+ * (`folderTypesConfig`) or its profile changed, once after the update that made JPEG variants progressive, and once after the update
  * that delivers public image originals without metadata (ADR-016 addendum 2026-12-26): it turns
  * the variants of photos whose EXIF Orientation is not 1, corrects their stored dimensions, and
  * removes a static copy of a public original that still carries the original's metadata.
@@ -20,11 +20,16 @@
  * A row ending in «original copy: stale» names a static copy under public/media that the
  * trial run would remove; «removed» that `--apply` did. Only that file goes, nothing else.
  *
- * Image types (DMS-IMAGE-OUT-001): a picture in a folder whose image profile names a `format` is
+ * Image types (DMS-IMAGE-OUT-001): a picture computed by an image type (a profile with `format`) is
  * decided by its stored record (sizes, format, quality, sharpening, engine name, pipeline), so an
  * engine version update rewrites nothing; `--reencode` forces it. The row names the reason. A
  * `collision` row names two pictures of one folder on the same address: neither is touched until
  * one is renamed.
+ *
+ * Folder types (DMS-FOLDER-KEY-001): the trial run also lists the folders whose stored profile
+ * names a type that `folderTypesConfig.inc.php` does not give them, with the line to write there. Check
+ * that list BEFORE `--apply`: without the line their pictures are computed as in a folder without a
+ * type. `--apply` also records which older pictures show transparency.
  *
  * Exit codes: 0 = ran (also when nothing changed), 1 = it could not run or a document failed.
  */
@@ -65,7 +70,9 @@ foreach (array_slice($argv, 1) as $arg) {
 
 try {
     (new Bootstrap())->pullUpServices();
-    $rows = VariantRebuild::create()->run($apply, $onlyId, $reencode);
+    $rebuild = VariantRebuild::create();
+    $orphans = $apply ? [] : $rebuild->storedTypeNames();
+    $rows    = $rebuild->run($apply, $onlyId, $reencode);
 } catch (\Throwable $e) {
     fwrite(STDERR, 'dms-rebuild-variants: FAILED — ' . $e->getMessage() . "\n");
     exit(1);
@@ -74,6 +81,7 @@ try {
 $kb     = static fn (int $bytes): string => number_format($bytes / 1024, 0, '.', "'") . ' KB';
 $counts = [];
 $copies = 0;
+$marked = 0;
 $before = 0;
 $after  = 0;
 foreach ($rows as $row) {
@@ -97,6 +105,7 @@ foreach ($rows as $row) {
         $copies++;
         $line .= '  original copy: ' . $row['copy'];
     }
+    $marked += (int) $row['transparency'];
     echo $line . "\n";
 }
 
@@ -110,6 +119,15 @@ if ($before > 0 || $after > 0) {
 }
 if ($copies > 0) {
     echo '  static copies of public originals not delivered as they are now: ' . $copies . ($apply ? ' removed' : '') . "\n";
+}
+if ($marked > 0) {
+    echo '  transparency recorded: ' . $marked . "\n";
+}
+if ($orphans !== []) {
+    echo "  folders whose stored profile names a type that folderTypesConfig.inc.php does not give them:\n";
+    foreach ($orphans as $folder) {
+        echo "    folder {$folder['id']} «{$folder['name']}»: {$folder['line']}\n";
+    }
 }
 echo $apply
     ? "  written.\n"

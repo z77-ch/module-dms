@@ -27,9 +27,13 @@
  *                           reloads it by this one — after «Bild anpassen» over the picker
  * @var string     $accept
  * @var int|null   $fresh   id of a document this upload just added (marked)
+ * @var bool       $slot    the picker of ONE folder ({@see _pickSlot.tpl.php}): its elements are pictures and videos
+ * @var int|null   $current id the field holds now (a slot's picker marks it)
  */
-$noun     = $accept === 'image' ? 'Bild' : 'Dokument';
-$unit     = $accept === 'image' ? 'Bilder' : 'Dokumente';
+$slot     = !empty($slot);
+$noun     = $slot ? 'Eintrag' : ($accept === 'image' ? 'Bild' : 'Dokument');
+$unit     = $slot ? 'Einträge' : ($accept === 'image' ? 'Bilder' : 'Dokumente');
+$none     = $slot ? 'kein Bild und kein Video' : 'kein ' . $noun;
 $searched = $list->isActive();
 ?>
 <div class="dms-pick__list" data-fetch-region="<?= e($domId) ?>-list" data-fetch-region-src="<?= e($src ?? $pickUrl) ?>" data-dms-pick-grid>
@@ -50,13 +54,14 @@ $searched = $list->isActive();
     </div>
     <?php endif; ?>
     <?php if ($items === []): ?>
-    <p class="be-list__empty"><?= $searched ? 'Kein ' . e($noun) . ' gefunden.' : 'In diesem Ordner liegt noch kein ' . e($noun) . '.' ?></p>
+    <p class="be-list__empty"><?= $searched ? 'Kein ' . e($noun) . ' gefunden.' : 'In diesem Ordner liegt noch ' . e($none) . '.' ?></p>
     <?php else: ?>
     <div class="dms-pick__grid">
         <?php foreach ($items as $item): ?>
         <?php $isFresh = $fresh !== null && $item['id'] === $fresh; ?>
+        <?php $isCurrent = ($current ?? null) !== null && $item['id'] === $current; ?>
         <button type="submit" form="<?= e($formId) ?>" name="doc" value="<?= (int) $item['id'] ?>"
-                class="dms-pick__item<?= $item['choosable'] ? '' : ' is-disabled' ?><?= $isFresh ? ' is-fresh' : '' ?>"
+                class="dms-pick__item<?= $item['choosable'] ? '' : ' is-disabled' ?><?= $isFresh || $isCurrent ? ' is-fresh' : '' ?>"<?= $isCurrent ? ' aria-current="true"' : '' ?>
                 <?= $item['choosable'] ? '' : 'disabled' ?>
                 title="<?= e($item['name'] . ($item['reason'] !== null ? ': ' . $item['reason'] : '')) ?>"
                 <?= $isFresh ? 'data-dms-pick-fresh' : '' ?>>

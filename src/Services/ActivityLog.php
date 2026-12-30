@@ -38,9 +38,9 @@ final class ActivityLog
         return self::hook() !== null;
     }
 
-    public static function document(string $action, int $documentId, ?int $folderId, ?int $fromFolderId = null): void
+    public static function document(string $action, int $documentId, ?int $folderId, ?int $fromFolderId = null, ?int $sourceDocumentId = null): void
     {
-        self::send($action, $documentId, $folderId, $fromFolderId, null);
+        self::send($action, $documentId, $folderId, $fromFolderId, null, $sourceDocumentId);
     }
 
     public static function folder(string $action, int $folderId, ?int $parentFolderId, ?int $fromFolderId = null): void
@@ -98,14 +98,14 @@ final class ActivityLog
         }
     }
 
-    private static function send(string $action, ?int $documentId, ?int $folderId, ?int $fromFolderId, ?int $parentFolderId): void
+    private static function send(string $action, ?int $documentId, ?int $folderId, ?int $fromFolderId, ?int $parentFolderId, ?int $sourceDocumentId = null): void
     {
         $hook = self::hook();
         if ($hook === null) {
             return;
         }
         try {
-            $hook(new ActivityEvent($action, $documentId, $folderId, $fromFolderId, $parentFolderId, self::actorKey()));
+            $hook(new ActivityEvent($action, $documentId, $folderId, $fromFolderId, $parentFolderId, self::actorKey(), $sourceDocumentId));
         } catch (\Throwable $e) {
             // The ids stand in the log: the record is lost, the line says which one.
             error_log("[dms] activityHook failed for {$action} (document " . ($documentId ?? '-') . ', folder ' . ($folderId ?? '-') . '): ' . $e->getMessage());

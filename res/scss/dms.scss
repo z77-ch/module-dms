@@ -18,3 +18,5 @@
 @use 'components/preview';
 // «Bild anpassen» (stage 5): the dialog in the host's popup, outside `.dms`.
 @use 'components/image-adjust';
+// «Video zuordnen» (DMS-VIDEO-TYPE-001): same place, shares the mat and the panel above.
+@use 'components/video-assign';
