@@ -426,6 +426,13 @@
             };
         }
 
+        /* Closes this window's own dialog, if it still is the one in front: the answer may have closed it
+         * already, and then the popup in front is the form below the picker. */
+        function shut() {
+            if (!root.isConnected || (dialog && (!dialog.open || core.popup.root() !== dialog))) return;
+            core.popup.close(true);
+        }
+
         /* The posters of stored files, each with the stamp of the answer before; the last one closes the window. */
         function sendStored(stamp, frames) {
             return frames.reduce(function (before, frame, i) {
@@ -436,7 +443,7 @@
                     })).then(function (env) {
                         if (env && env.status === 'success' && env.data && env.data.seenAt) stamp = env.data.seenAt;
                         // The video is saved: the window goes, whatever became of its last poster.
-                        if (i === frames.length - 1 && !gone) core.popup.close(true);
+                        if (i === frames.length - 1 && !gone) shut();
                     });
                 });
             }, Promise.resolve());
@@ -452,6 +459,7 @@
             stop();
             clearTimeout(timer);
             saving = true;
+            root.setAttribute('data-dms-saving', ''); // `media-pick.js`: the answer is this window's
             var run = core.busy.guard(form, submit, function () {
                 var frames = [];
                 return asks.then(sendFrames).then(storedFrames).then(function (taken) {
@@ -459,23 +467,28 @@
                     return gone ? null : core.fetch.post(cfg.urls.apply, values(overwrite, frames.length));
                 }).then(function (env) {
                     if (!env) return;
+                    // Closed meanwhile: its uploads are taken back, and nothing opens over what is there now.
+                    if (gone && (env.status === 'conflict' || env.status === 'stale')) { core.flash.show('error', 'Video nicht gespeichert.'); return; }
                     if (env.status === 'conflict') { askOverwrite(env.data && env.data.message ? env.data.message : ''); return; }
                     if (env.status === 'stale') { reload(); return; }
-                    if (env.status === 'success' && frames.length) return sendStored(env.data.seenAt, frames);
+                    if (env.status !== 'success') return;
+                    if (frames.length) return sendStored(env.data.seenAt, frames);
+                    shut(); // in the Drive the answer has closed it already
                 });
             });
-            if (run) run.finally(function () { saving = false; });
-            else saving = false;
+            function rest() { saving = false; root.removeAttribute('data-dms-saving'); }
+            if (run) run.finally(rest);
+            else rest();
         }
 
         /* The video or the folder's types changed meanwhile: the window as it is now, with the same uploads. */
         function reload() {
             core.message.show('error', 'Inzwischen geändert, neu geladen. Bitte prüfen.');
             leave(true);
-            core.fetch.get(cfg.urls.window + '&uploads=' + ids.join(',')).then(function (env) {
-                if (env && env.status === 'html') return;
+            _Z77.dms.load(cfg.urls.window + '&uploads=' + ids.join(','), function () { return _Z77.dms.inFront(root) ? 'show' : 'gone'; }).then(function (result) {
+                if (result === 'shown') return;
                 discard();
-                core.popup.close(true);
+                shut();
             });
         }
 
@@ -564,11 +577,15 @@
         _Z77.core.fetch.registerCommand('dms-video', function (cmd) {
             if (!cmd || !/^[0-9a-f]{32}$/.test(cmd.id) || typeof cmd.url !== 'string') return;
             if (current && current.root.isConnected && current.url === cmd.url) { current.add(cmd.id); return; }
-            // Only the open upload window: a closed popup keeps its last body, and the picker's rows stay in the picker.
-            Array.prototype.forEach.call(document.querySelectorAll('[data-z77-popup][open] [data-z77-popup-body] .z77-upload-row--error'), function (row) {
-                if (carried.indexOf(row) === -1) carried.push(row);
-            });
-            if (_Z77.dms && _Z77.dms.collect) _Z77.dms.collect(cmd.url, 'uploads', cmd.id);
+            // Only the open upload window, which the answer replaces: a closed popup keeps its last body, and
+            // below a window (the picker) the popup is a form that stays, with its rows.
+            var front = _Z77.core.popup.root();
+            if (front && front.open && !front.querySelector('[data-z77-windows] > [data-z77-window]')) {
+                Array.prototype.forEach.call(front.querySelectorAll('[data-z77-popup-body] .z77-upload-row--error'), function (row) {
+                    if (carried.indexOf(row) === -1) carried.push(row);
+                });
+            }
+            if (_Z77.dms && _Z77.dms.collect) _Z77.dms.collect(cmd.url, 'uploads', cmd.id, typeof cmd.region === 'string' ? cmd.region : '');
         });
     }
 }());

@@ -83,10 +83,12 @@ trait MediaVideoTrait
             $place = $this->pickChunkPlace();
 
             return $this->chunkStage(function (array $file) use ($place): array {
-                $commands = [$this->videoCommand($file['id'], $this->pickVideoMount($place['state'])->urls['window'])];
+                // `region`: the window opens only while this picker stands.
+                $region   = $this->pickRegion($place['state']['target']);
+                $commands = [$this->videoCommand($file['id'], $this->pickVideoMount($place['state'])->urls['window']) + ['region' => $region]];
                 // Dropped into the open window: no new run of the picker.
                 if (!(bool) DI::getRequest()->getGetParameter('in_window')) {
-                    $commands[] = ['action' => 'dms-pick-fresh', 'region' => $this->pickRegion($place['state']['target']), 'video' => true];
+                    $commands[] = ['action' => 'dms-pick-fresh', 'region' => $region, 'video' => true];
                 }
 
                 return $commands;
@@ -279,8 +281,7 @@ trait MediaVideoTrait
             ],
             transport: $this->pickVideoTransport($state, true),
             behind: fn (Document $doc): FetchResponse => $this->fetch()
-                ->addCommand('refresh-region', ['name' => $region])
-                ->addCommand('close-modal')
+                ->addCommand('refresh-region', ['name' => $region]) // the window closes itself, see videoBehind()
                 ->addCommand('dms-adjusted', ['region' => $region, 'id' => (int) $doc->getId(), 'video' => true]),
             videos: VideoTypeService::inSlot((int) $state['slot']),
         );

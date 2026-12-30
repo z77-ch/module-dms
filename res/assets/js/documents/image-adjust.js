@@ -23,7 +23,9 @@
  * `dms-adjust` command {id, url}; the ids are collected and the dialog opens ONCE for all of them
  * («1 von 3», «Nächstes Bild»). The Drive's upload window and the media picker load this script for
  * it; the picker's `url` names its grid (`region=`), which the server refreshes instead of the
- * Drive's panes. The dialog is a popup, so over a window it stands above it.
+ * Drive's panes. The dialog is a popup and stands above the window that asked for it; when that
+ * window itself stands over a popup (the picker over a content form), core.js opens a further dialog
+ * in front and the form below stays (the popup stack, POPUP-STACK-001).
  *
  * Rule 7 besides: no markup built from data, texts with textContent, addresses only from the
  * server (the data island and the answers), no storage.
@@ -380,7 +382,7 @@
         if (type) {
             type.addEventListener('change', function () {
                 clearTimeout(timer);
-                _Z77.core.fetch.get(cfg.urls.type + encodeURIComponent(type.value)).then(function () {
+                load(cfg.urls.type + encodeURIComponent(type.value), function () { return inFront(root) ? 'show' : 'gone'; }).then(function () {
                     if (root.isConnected) type.value = typeNow; // refused: this dialog still shows the old type
                 });
             });
@@ -408,7 +410,7 @@
                 if (!_Z77.core.dirty.confirmDiscard(root)) return;
                 discard(current);
                 current = null;
-                _Z77.core.fetch.get(cfg.urls.next);
+                _Z77.dms.follow(root, cfg.urls.next);
             });
         }
 
@@ -426,40 +428,140 @@
     _Z77.scriptInit = _Z77.scriptInit || {};
     _Z77.scriptInit['dms-image-adjust'] = init;
 
-    /* The upload runs its commands once at the end, one after the other: the first command of an
-     * address starts a run, the rest join it, and ONE window is asked for after the last one with
-     * all ids (`param=`). A run of pictures AND films leaves two: the second waits until the
-     * first is closed. Shared with `video-assign.js`. */
+    /* The dialogs of the DMS that arrive by themselves — after an upload, after «Übernehmen» — and where they
+     * may open (POPUP-STACK-001). By the time one arrives the person may have closed the dialog, the picker
+     * that wanted it, or opened something else, so it is judged on ARRIVAL and never written into a popup
+     * that holds another form. Shared with `video-assign.js`.
+     *
+     *  - `load(url, may)` fetches a dialog; `may()` answers 'show' or why not; resolves to 'shown', that
+     *    reason, or 'refused' when the server answered no dialog.
+     *  - `collect(url, param, id, region)`: the upload runs its commands once at the end, one after the
+     *    other: the first command of an address starts a run, the rest join it, and ONE window is asked for
+     *    after the last one with all ids (`param=`). One dialog at a time: the next waits until the dialog in
+     *    front is closed (not the first popup of the page, which may be a form below that stays open).
+     *  - `region`: the fetch region behind it, i.e. the picker's grid. Gone = the picker is closed: the run
+     *    is dropped. None = the Drive. */
     _Z77.dms = _Z77.dms || {};
-    if (!_Z77.dms.collect) _Z77.dms.collect = (function () {
+
+    /* `open` is undefined on the bare page, whose popup is the page itself. */
+    function inFront(el) {
+        var front = _Z77.core.popup.root();
+        return !!el && !!front && front.open !== false && front.contains(el);
+    }
+
+    function load(url, may) {
+        return fetch(url, { mode: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (r) {
+            if (!r.ok || (r.headers.get('content-type') || '').indexOf('text/html') === -1) {
+                return _Z77.core.fetch.unusable(r, url).then(function () { return 'refused'; });
+            }
+            return r.text().then(function (html) {
+                var verdict = may();
+                if (verdict !== 'show') return verdict;
+                var parts = _Z77.core.fetch.extractEnvelope(html);
+                _Z77.core.popup.show(parts.html, url);
+                if (parts.envelope) _Z77.core.fetch.handleEnvelope(parts.envelope, url);
+                return 'shown';
+            });
+        }).catch(function () {
+            _Z77.core.message.show('error', _Z77.core.i18n.t('js.connectionError', 'Verbindungsfehler'));
+            return 'refused';
+        });
+    }
+
+    if (!_Z77.dms.collect) (function () {
         var runs = [], open = false;
+
+        /* 'gone': the picker is closed; 'wait': the popup in front is in use by something else. */
+        function room(region) {
+            if (region && !document.querySelector('[data-fetch-region="' + CSS.escape(region) + '"]')) return 'gone';
+            var front = _Z77.core.popup.root();
+            if (!front || !front.open || front.querySelector('[data-z77-windows] > [data-z77-window]')) return 'show';
+            // The Drive's own upload window, whose films wait for this one: it is replaced.
+            return front.querySelector('[data-z77-popup-body] [data-upload-extra="dms-poster"]') ? 'show' : 'wait';
+        }
+
+        /* One dialog is open: go on when it is closed. */
+        function hold() {
+            var front = _Z77.core.popup.root();
+            open = !!front && !!front.open;
+            if (open) front.addEventListener('close', function () { open = false; next(); }, { once: true });
+            return open;
+        }
+
+        function drop(run) {
+            // A film is stored by its window only; the upload's own message says «hochgeladen».
+            if (run.param === 'uploads') _Z77.core.flash.show('error', 'Video nicht gespeichert.');
+        }
 
         function next() {
             if (open || !runs.length) return;
-            var run = runs.shift();
+            var run = runs.shift(), verdict = room(run.region);
+            if (verdict === 'wait' && hold()) { runs.unshift(run); return; }
+            if (verdict === 'gone') { drop(run); next(); return; }
             open = true;
-            _Z77.core.fetch.get(run.url + (run.url.indexOf('?') === -1 ? '?' : '&') + run.param + '=' + run.ids.join(',')).then(function (env) {
-                var dialog = document.querySelector('[data-z77-popup]');
-                if (!env || env.status !== 'html' || !dialog || !dialog.open) { open = false; next(); return; }
-                dialog.addEventListener('close', function () { open = false; next(); }, { once: true });
+            var url = run.param ? run.url + (run.url.indexOf('?') === -1 ? '?' : '&') + run.param + '=' + run.ids.join(',') : run.url;
+            load(url, function () { return room(run.region); }).then(function (result) {
+                open = false;
+                if (result === 'wait') runs.unshift(run);
+                if (result === 'gone') drop(run);
+                if (result !== 'shown' || !hold()) next();
             });
         }
 
-        return function (url, param, id) {
+        function add(run) {
+            runs.push(run);
+            setTimeout(next, 0);
+        }
+
+        _Z77.dms.load    = load;
+        _Z77.dms.inFront = inFront;
+        _Z77.dms.collect = function (url, param, id, region) {
             var run = runs.filter(function (r) { return r.url === url && r.param === param; })[0];
-            if (!run) {
-                run = { url: url, param: param, ids: [] };
-                runs.push(run);
-                setTimeout(next, 0);
-            }
+            if (!run) add(run = { url: url, param: param, ids: [], region: region || regionOf(url) });
             if (run.ids.indexOf(id) === -1) run.ids.push(id);
         };
+        /* The next dialog of a queue: in place of `root` while that one is in front, else in its turn.
+         * Resolves to false when `root` is still in front because there is no next one. */
+        _Z77.dms.follow = function (root, url) {
+            function later() { add({ url: url, param: '', ids: [], region: regionOf(url) }); }
+            if (!inFront(root)) { later(); return Promise.resolve(true); }
+            return load(url, function () { return inFront(root) ? 'show' : 'gone'; }).then(function (result) {
+                if (result === 'gone') later();
+                return result !== 'refused' || !inFront(root);
+            });
+        };
     }());
+
+    function regionOf(url) {
+        try { return new URL(url, window.location.href).searchParams.get('region') || ''; } catch (e) { return ''; }
+    }
 
     if (_Z77.core && _Z77.core.fetch && _Z77.core.fetch.registerCommand) {
         _Z77.core.fetch.registerCommand('dms-adjust', function (cmd) {
             var id = parseInt(cmd && cmd.id, 10);
             if (id > 0 && typeof cmd.url === 'string') _Z77.dms.collect(cmd.url, 'ids', id);
+        });
+
+        /* The dialog of ONE picture, when it is in front. */
+        function dialogOf(id) {
+            var front = _Z77.core.popup.root();
+            var field = front ? front.querySelector('[data-z77-popup-body] [data-dms-adjust] input[name="id"]') : null;
+            var root  = field && field.value === String(id) ? field.closest('[data-dms-adjust]') : null;
+            return inFront(root) ? root : null;
+        }
+
+        /* «Übernehmen» over a picker is through: the dialog of THAT picture closes. When the person has closed
+         * it meanwhile, the popup in front is the form below or the dialog of another picture: it stays. */
+        _Z77.core.fetch.registerCommand('dms-adjust-close', function (cmd) {
+            if (cmd && dialogOf(cmd.id)) _Z77.core.popup.close(true);
+        });
+
+        /* «Übernehmen» in a queue is through: the next picture. Gone meanwhile = the run ends here. */
+        _Z77.core.fetch.registerCommand('dms-adjust-next', function (cmd) {
+            if (!cmd || typeof cmd.url !== 'string') return;
+            _Z77.dms.follow(dialogOf(cmd.id), cmd.url).then(function (done) {
+                if (!done) _Z77.core.popup.close(true);
+            });
         });
     }
 }());

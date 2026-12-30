@@ -59,6 +59,9 @@
     _Z77.core.fetch.registerCommand('dms-adjusted', function (cmd) {
         var id = parseInt(cmd && cmd.id, 10);
         if (!(id > 0) || typeof cmd.region !== 'string' || pending[cmd.region] !== (cmd.video === true ? 'video' : id)) return;
+        // A film whose window was closed while it was saved, and the window of a next film is open: that one is waited for.
+        var film = cmd.video === true ? document.querySelector('dialog[open] [data-dms-video]') : null;
+        if (film && !film.hasAttribute('data-dms-saving')) return;
         delete pending[cmd.region];
         // After the commands of the same answer: the dialog closes first.
         setTimeout(function () { choose(cmd.region, id); }, 0);

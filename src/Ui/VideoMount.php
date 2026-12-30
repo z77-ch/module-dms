@@ -17,7 +17,7 @@ final class VideoMount
      * @param array{window: string, upload: string, frame: string, apply: string, discard: string} $urls
      *        `window` always has a query, the script appends to it
      * @param array<string, mixed> $transport the `dms-chunk` config of the window's own upload zone
-     * @param \Closure(Document): FetchResponse $behind what happens behind the window, which it closes
+     * @param \Closure(Document): FetchResponse $behind what happens behind the window, which closes itself on the answer
      * @param VideoTypeService $videos the service that judges the right on a stored video: the picker's knows its folder
      * @param string|null $region the fetch region the Drive's requests name; the picker derives its own
      */

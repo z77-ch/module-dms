@@ -428,12 +428,16 @@ trait VideoAssignTrait
         ];
     }
 
-    /** What follows behind the window: the Drive's panes, or the region it was opened for; it closes. */
+    /**
+     * What follows behind the window: the Drive's panes, or the region it was opened for. Over a region the
+     * window closes itself on the answer (`video-assign.js`): `close-modal` would close the popup in front,
+     * which is the form below once the person has closed the window.
+     */
     private function videoBehind(Document $doc, ?string $region): FetchResponse
     {
         return $region === null
             ? $this->paneRefresh($doc->getFolderId(), (int) $doc->getId())
-            : $this->fetch()->addCommand('refresh-region', ['name' => $region])->addCommand('close-modal');
+            : $this->fetch()->addCommand('refresh-region', ['name' => $region]);
     }
 
     private function videoToken(string $token, string $entity, int $id): bool
