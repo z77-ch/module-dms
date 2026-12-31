@@ -238,7 +238,7 @@ trait MediaPickerTrait
             }
             // Computed just now: «Bild anpassen» first, as for a copy; its «Übernehmen» sends this choice again.
             if (!$doc->isKept() && $fetch && $state['target'] !== '' && ImageAdjustService::create()->offers($doc)) {
-                return $this->pickAdjustFirst($doc, $state['target'], true);
+                return $this->pickAdjustFirst($doc, $state['target']);
             }
         }
         if (!$fetch) {

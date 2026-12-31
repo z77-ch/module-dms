@@ -440,8 +440,8 @@
      *    other: the first command of an address starts a run, the rest join it, and ONE window is asked for
      *    after the last one with all ids (`param=`). One dialog at a time: the next waits until the dialog in
      *    front is closed (not the first popup of the page, which may be a form below that stays open).
-     *  - `region`: the fetch region behind it, i.e. the picker's grid. Gone = the picker is closed: the run
-     *    is dropped. None = the Drive. */
+     *  - `region`: the name of the picker's grid. The picker is judged, not the grid: its tab «Aus dem Drive»
+     *    has none (DMS-DRIVE-TAKE-001). Neither there = the picker is closed: the run is dropped. None = the Drive. */
     _Z77.dms = _Z77.dms || {};
 
     /* `open` is undefined on the bare page, whose popup is the page itself. */
@@ -474,7 +474,8 @@
 
         /* 'gone': the picker is closed; 'wait': the popup in front is in use by something else. */
         function room(region) {
-            if (region && !document.querySelector('[data-fetch-region="' + CSS.escape(region) + '"]')) return 'gone';
+            var name = region ? '="' + CSS.escape(region) + '"]' : '';
+            if (region && !document.querySelector('[data-dms-pick' + name + ', [data-fetch-region' + name)) return 'gone';
             var front = _Z77.core.popup.root();
             if (!front || !front.open || front.querySelector('[data-z77-windows] > [data-z77-window]')) return 'show';
             // The Drive's own upload window, whose films wait for this one: it is replaced.

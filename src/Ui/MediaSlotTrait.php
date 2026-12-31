@@ -38,18 +38,24 @@ use Z77\Core\DI,
  * judged again every time ({@see pickSlotFolder()}).
  *
  * Two tabs, each a load of the same window:
- *   - «In diesem Ordner» — the folder's elements (a click chooses, as in the picker without a slot)
+ *   - «Hochladen» — the folder's elements (a click chooses, as in the picker without a slot)
  *     and the upload into it, films through {@see MediaVideoTrait};
  *   - «Aus dem Drive» (`view=drive`) — the pictures of the whole readable Drive that fit
  *     ({@see MediaSources}), as tiles with an enlargement; only its «Übernehmen» takes one. Not there,
  *     neither tab nor request, where no picture can be taken ({@see pickNoPictures()}).
  *
- *   POST `pick-copy` `doc=<id>` — «Übernehmen»: {@see UploadService::copyFrom()} into the slot, then
- *   «Bild anpassen» over the picker. Applied there, `media-pick.js` sends the picker's own choice
- *   form for the copy, so the choice is judged like any other ({@see MediaPickerTrait::pickChoose()});
- *   closed without it, the copy stays in the folder and the field as it was.
+ * A media field holds ONE file: what has come in, by either tab, is chosen and the picker closes.
  *
- * A picture uploaded again (same name, same bytes) is not stored twice: the one that is there is chosen
+ *   POST `pick-copy` `doc=<id>` — «Übernehmen». The switch «Bilder einzeln anpassen» stands on both tabs and
+ *   means the same (owner 2026-12-31): off, {@see UploadService::copyFrom()} into the slot, computed as the
+ *   type its shape gives, and chosen. On, «Bild anpassen» opens over the picker for the SOURCE
+ *   ({@see pickTaking()}, `take=1` of the {@see ImageAdjustTrait} actions) and nothing is stored: the copy is
+ *   made by the dialog's «Übernehmen», with its crop; closed without it there is no copy (DMS-DRIVE-TAKE-001).
+ *   Applied, `media-pick.js` sends the picker's own choice form for the copy, so the choice is judged like
+ *   any other ({@see MediaPickerTrait::pickChoose()}). The same picture already in the folder is taken
+ *   itself, as for an upload.
+ *
+ * A file uploaded again (same name, same bytes) is not stored twice: the one that is there is chosen
  * like a fresh one, with «Bilder einzeln anpassen» after «Bild anpassen» for it (owner 2026-12-30: «es
  * sollte ja überschrieben werden können») — if the person may ({@see pickExistingRefusal()}).
  *
@@ -152,63 +158,121 @@ trait MediaSlotTrait
         $keep = $this->pickKeep($state, $origin);
         $back = MediaField::url($this->pickUrl(), $keep + ['view' => self::PICK_VIEW_DRIVE]);
         $why  = $this->pickUploadRefusal($folder, $state['public']);
-        $why ??= $this->pickNoPictures($state, $this->pickSlotRule($folder)->list);
+        $rule = $this->pickSlotRule($folder);
+        $why ??= $this->pickNoPictures($state, $rule->list);
         if ($why !== null) {
             return $this->pickRefuse($fetch, $why, $back);
         }
 
+        $adjust = $fetch && (bool) $request->getPostParameter('adjust_each'); // the dialog needs the script
         $source = $this->readableDoc((int) $request->getPostParameter('doc'));
-        if ($folder instanceof AreaPlace && ($source === null || !$this->pickTakes($source, $this->pickSlotRule($folder)->list))) {
-            // No folder for a picture that will not come; the sentences of {@see UploadService::copyFrom()}.
-            return $this->pickRefuse($fetch, $source === null
-                ? 'Dieses Bild gibt es hier nicht (mehr). Bitte neu wählen.'
-                : 'Dieses Bild passt nicht in diesen Ordner oder lässt sich nicht übernehmen.', $back);
+        if (($folder instanceof AreaPlace || $adjust) && ($why = $this->pickTakeRefusal($source, $rule->list)) !== null) {
+            return $this->pickRefuse($fetch, $why, $back); // no folder and no dialog for a picture that will not come
+        }
+        $user = DI::getAuthService()->getCurrentUser();
+        $by   = $user !== null && $user->isBackendRealm() && is_int($user->getId()) ? $user->getId() : null;
+        if ($adjust && ($folder instanceof AreaPlace || UploadService::create()->copyIn($source, (int) $folder->getId()) === null)
+            && $this->pickMayAdjustCopy($folder, $by) && ImageAdjustService::create()->forCopyInto($rule)->isAdjustable($source)) {
+            return $this->pickAdjustTake($source, $state, $keep);
         }
         $folder = $this->pickMakeFolder($state, $folder);
         if (is_string($folder)) {
             return $this->pickRefuse($fetch, $folder, $back);
         }
-        $user   = DI::getAuthService()->getCurrentUser();
         try {
-            $copy = UploadService::create()->copyFrom(
-                $source ?? throw new NotFoundException('Nicht gefunden.'),
-                (int) $folder->getId(),
-                $user !== null && $user->isBackendRealm() && is_int($user->getId()) ? $user->getId() : null,
-            );
+            $before = $source !== null ? UploadService::create()->copyIn($source, (int) $folder->getId()) : null;
+            $copy   = UploadService::create()->copyFrom($source ?? throw new NotFoundException('Nicht gefunden.'), (int) $folder->getId(), $by);
         } catch (NotFoundException) {
             return $this->pickRefuse($fetch, 'Dieses Bild gibt es hier nicht (mehr). Bitte neu wählen.', $back);
         } catch (\RuntimeException $e) {
             return $this->pickRefuse($fetch, $e->getMessage(), $back);
         }
 
-        // Without the script the crop is the centre, and the choice only names the number. The same picture
-        // was in the folder as kept stock: chosen like a click on it.
-        if (!$fetch || $copy->isKept() || !ImageAdjustService::create()->offers($copy)) {
-            return $this->pickChoose($fetch, $state, null, $origin, $this->pickUrl(), $keep, (int) $copy->getId());
+        // The same picture was in the folder: adjusted like an upload that is already there — unless it is kept
+        // stock, which is chosen like a click on it, or this person may only use it as it is.
+        if ($adjust && $before !== null && !$copy->isKept() && ImageAdjustService::create()->offers($copy)) {
+            $why = $this->pickExistingRefusal((int) $copy->getId(), $state, true);
+
+            return $why !== null ? $this->pickRefuse($fetch, $why, $back) : $this->pickAdjustFirst($copy, $state['target']);
         }
 
-        return $this->pickAdjustFirst($copy, $state['target'], false);
+        return $this->pickChoose($fetch, $state, null, $origin, $this->pickUrl(), $keep, (int) $copy->getId());
     }
 
     /**
-     * «Bild anpassen» over the picker for ONE element; its «Übernehmen» chooses it (`media-pick.js`).
-     *
-     * @param bool $known it was in the folder before: the dialog says that a change shows wherever it is
-     *                    used, and the grid behind, whose tile says «Alter Stand», is loaded again
+     * «Bild anpassen» over the picker for ONE element that was in the folder before; its «Übernehmen» chooses
+     * it (`media-pick.js`). The dialog says that a change shows wherever it is used, and the grid behind,
+     * whose tile may say «Alter Stand», is loaded again.
      */
-    private function pickAdjustFirst(Document $doc, string $target, bool $known): FetchResponse
+    private function pickAdjustFirst(Document $doc, string $target): FetchResponse
     {
-        $region   = $this->pickRegion($target);
-        $response = $this->fetch()
+        $region = $this->pickRegion($target);
+
+        return $this->fetch()
             ->setStatus('success')
-            ->setData(['id' => (int) $doc->getId(), 'name' => $doc->getDisplayName()]);
-        if ($known) {
-            $response->addCommand('refresh-region', ['name' => $region]);
+            ->setData(['id' => (int) $doc->getId(), 'name' => $doc->getDisplayName()])
+            ->addCommand('refresh-region', ['name' => $region])
+            ->addCommand('dms-pick-fresh', ['region' => $region, 'id' => (int) $doc->getId(), 'adjust' => true])
+            ->addCommand('dms-adjust', ['id' => (int) $doc->getId(), 'url' => $this->groupBase() . '/drive/adjust?region=' . rawurlencode($region), 'known' => true]);
+    }
+
+    /**
+     * «Bild anpassen» over the picker for a picture that is not in the folder yet: the dialog of the source,
+     * its address with the picker's state. Stores nothing.
+     *
+     * @param array<string, mixed>  $state
+     * @param array<string, string> $keep
+     */
+    private function pickAdjustTake(Document $source, array $state, array $keep): FetchResponse
+    {
+        $id     = (int) $source->getId();
+        $region = $this->pickRegion($state['target']);
+
+        return $this->fetch()
+            ->setStatus('success')
+            ->addCommand('dms-pick-fresh', ['region' => $region, 'id' => $id, 'adjust' => true, 'take' => true])
+            ->addCommand('dms-adjust', ['id' => $id, 'url' => MediaField::url($this->groupBase() . '/drive/adjust', ['region' => $region, 'take' => '1'] + $keep)]);
+    }
+
+    /**
+     * A request of «Bild anpassen» with `take=1` ({@see ImageAdjustTrait::adjustTaking()}): the picker's state
+     * in its address, judged again as «Übernehmen» of the picker judges it. It names no document as «fresh»
+     * and claims nothing else; what it may do is copy a picture this person may copy.
+     *
+     * @return array{service: ImageAdjustService, query: string, notice: ?string, folderId: \Closure(): int}
+     *         `folderId` makes a content area's missing folder: called by the POST that stores the copy only
+     * @throws ImageAdjustRefused
+     */
+    private function pickTaking(int $id): array
+    {
+        $state  = $this->pickState();
+        $folder = $state === null || $state['slot'] === null ? 'Ablageort nicht gefunden.' : $this->pickSlotFolder($state);
+        if (is_string($folder)) {
+            throw new ImageAdjustRefused($folder);
+        }
+        $rule   = $this->pickSlotRule($folder);
+        $source = $this->readableDoc($id);
+        $why    = $this->pickUploadRefusal($folder, $state['public']) ?? $this->pickNoPictures($state, $rule->list) ?? $this->pickTakeRefusal($source, $rule->list);
+        if ($why !== null) {
+            throw new ImageAdjustRefused($why);
         }
 
-        return $response
-            ->addCommand('dms-pick-fresh', ['region' => $region, 'id' => (int) $doc->getId(), 'adjust' => true])
-            ->addCommand('dms-adjust', ['id' => (int) $doc->getId(), 'url' => $this->groupBase() . '/drive/adjust?region=' . rawurlencode($region)] + ($known ? ['known' => true] : []));
+        return [
+            'service'  => ImageAdjustService::create()->forCopyInto($rule),
+            'query'    => http_build_query(['take' => '1'] + $this->pickKeep($state, WindowOrigin::of(DI::getRequest()))),
+            'notice'   => MediaField::takeNotice($source, $folder instanceof AreaPlace ? $folder->deliveryMode : $this->docService()->effectiveFolderDeliveryMode($folder)),
+            'folderId' => function () use (&$state, $folder): int {
+                $made = $this->pickMakeFolder($state, $folder);
+
+                return $made instanceof Folder ? (int) $made->getId() : throw new ImageAdjustRefused($made);
+            },
+        ];
+    }
+
+    /** Whether a copy this person makes will be his to adjust: his own as a backend user, else by `manage` on the folder. */
+    private function pickMayAdjustCopy(Folder|AreaPlace $folder, ?int $by): bool
+    {
+        return $by !== null || ($folder instanceof Folder && Authz::create()->allows('folder', (int) $folder->getId(), 'manage'));
     }
 
     /**
@@ -263,12 +327,16 @@ trait MediaSlotTrait
         };
     }
 
-    /** Whether a picture can be taken over into a folder of this list: what `copyFrom()` will ask of it. */
-    private function pickTakes(Document $source, ?FolderTypeList $list): bool
+    /** Why a picture cannot be taken over into a folder of this list, or null: what `copyFrom()` will ask of it. */
+    private function pickTakeRefusal(?Document $source, ?FolderTypeList $list): ?string
     {
         $docs = $this->docService();
 
-        return UploadService::isCopySource($source, $list) && $docs->passTypeOf($source) === null && $docs->isActiveChain($source) && $docs->effectiveDeliveryMode($source) !== 'sealed';
+        return match (true) {
+            $source === null => 'Dieses Bild gibt es hier nicht (mehr). Bitte neu wählen.',
+            UploadService::isCopySource($source, $list) && $docs->passTypeOf($source) === null && $docs->isActiveChain($source) && $docs->effectiveDeliveryMode($source) !== 'sealed' => null,
+            default          => 'Dieses Bild passt nicht in diesen Ordner oder lässt sich nicht übernehmen.',
+        };
     }
 
     /**
@@ -354,10 +422,15 @@ trait MediaSlotTrait
             'drive'      => $drive,
             'sourceTab'  => $noDrive === null,
             'uploadNote' => $refusal === null ? $this->pickUploadRefusal($folder, $state['public']) : null,
+            // «Bilder einzeln anpassen» as it stood on the other tab; a picker that opens starts without it.
+            'adjustEach' => DI::getRequest()->getGetParameter('adjust_each') === '1',
         ];
         if ($refusal === null) {
             $vm += $drive
-                ? ['sources' => $vm['uploadNote'] === null ? $this->pickSourceGrid($state, $list, $keep) : null]
+                ? [
+                    'imageLine' => $this->folderTypeLines($this->pickSlotRule($folder), $state['accept'])['image'],
+                    'sources'   => $vm['uploadNote'] === null ? $this->pickSourceGrid($state, $list, $keep) : null,
+                ]
                 : $this->pickSlotVm($state, $folder, $keep, $vm['uploadNote'] === null);
             $this->help->attach('Documents/DriveController/pick.help', MediaField::NS, [], 'Hilfe: Bild oder Video auswählen');
         }
@@ -378,7 +451,7 @@ trait MediaSlotTrait
     }
 
     /**
-     * The tab «In diesem Ordner».
+     * The tab «Hochladen».
      *
      * @param array<string, mixed>  $state
      * @param array<string, string> $keep
@@ -474,8 +547,8 @@ trait MediaSlotTrait
     }
 
     /**
-     * The answer for a picture that is already in the slot: the commands of a fresh upload, or why the
-     * person cannot use it here; null = no picture (a film has its own window), nothing to add. The mark
+     * The answer for a file that is already in the slot — a picture, or one that passes through unchanged: the
+     * commands of a fresh upload, or why the person cannot use it here; null = a film, which has its own window. The mark
      * `known` lets «Bild anpassen» say that a change shows wherever the picture is used.
      * Not {@see DriveControllerTrait::adjustCommand()}: that one asks what the SAVE noted, and nothing was saved.
      *
@@ -489,7 +562,7 @@ trait MediaSlotTrait
             return $why;
         }
         $doc = $this->readableDoc($id);
-        if ($doc === null || !MediaField::accepts('image', $doc->getKind())) {
+        if ($doc === null || $doc->isDisplayVideo()) {
             return null;
         }
         $region   = $this->pickRegion($state['target']);
@@ -515,14 +588,14 @@ trait MediaSlotTrait
         if ($doc === null) {
             return 'Die vorhandene Datei darfst du nicht verwenden.';
         }
-        if (!MediaField::accepts('image', $doc->getKind())) {
+        if ($doc->isDisplayVideo()) {
             return null;
         }
         if (MediaField::refusal($id, ['slot' => $state['slot'], 'accept' => $state['accept'] ?? '', 'public' => $state['public']]) !== null) {
             $why = MediaField::typeRefusal($doc, FolderRules::create()->of((int) $state['slot'])->list)
                 ?? ($state['public'] ? MediaField::publicRefusal($doc, $this->docService()) : null);
 
-            return 'Das vorhandene Bild ist hier nicht wählbar' . ($why !== null ? ': ' . $why : '') . '.';
+            return (MediaField::accepts('image', $doc->getKind()) ? 'Das vorhandene Bild' : 'Die vorhandene Datei') . ' ist hier nicht wählbar' . ($why !== null ? ': ' . $why : '') . '.';
         }
         $service = ImageAdjustService::create();
 

@@ -191,7 +191,13 @@ final class MediaField
         $source = (int) ($copy->getMeta()['copiedFrom'] ?? 0);
         $source = $source > 0 ? $docs->get($source) : null;
 
-        return $source !== null && $docs->effectiveDeliveryMode($source) !== 'public' && $docs->effectiveDeliveryMode($copy) === 'public'
+        return $source !== null ? self::takeNotice($source, $docs->effectiveDeliveryMode($copy)) : null;
+    }
+
+    /** The same before the copy exists: `$mode` is the delivery of the folder it goes into. */
+    public static function takeNotice(Document $source, string $mode): ?string
+    {
+        return $mode === 'public' && DocumentService::create()->effectiveDeliveryMode($source) !== 'public'
             ? 'Das Original ist geschützt. Die Kopie wird öffentlich ausgeliefert.'
             : null;
     }

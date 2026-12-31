@@ -24,6 +24,7 @@
  * @var string|list<string>|null $typeLine   the line(s) of the target's image types, null / [] = none
  * @var list<string>             $videoLine  the lines of its video types (part `line` only)
  * @var list<string>             $passLine   the lines of its pass-through types (part `line` only)
+ * @var bool                     $checked    the switch stands on (part `switch` only)
  * @var bool                     $live       render hidden without a type (a target the person changes)
  */
 $lines  = static fn (mixed $value): array => array_values(array_filter((array) $value, static fn (mixed $l): bool => is_string($l) && $l !== ''));
@@ -44,7 +45,7 @@ $live   = !empty($live);
 <?php if (($part ?? '') === 'switch' && ($images !== [] || $live)): ?>
 <div class="be-form__field" data-z77-field-wrapper data-dms-upload-adjust<?= $images === [] ? ' hidden' : '' ?>>
     <label class="be-switch">
-        <input type="checkbox" class="be-switch__input" name="adjust_each" value="1" data-upload-image-adjust data-help-key="adjust_each">
+        <input type="checkbox" class="be-switch__input" name="adjust_each" value="1" data-upload-image-adjust data-help-key="adjust_each"<?= !empty($checked) ? ' checked' : '' ?>>
         <span class="be-switch__track"><span class="be-switch__thumb"></span></span>
         <span class="be-switch__label">Bilder einzeln anpassen</span>
     </label>

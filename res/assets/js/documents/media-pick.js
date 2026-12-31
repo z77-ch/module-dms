@@ -1,19 +1,23 @@
 /*
  * The media picker of one folder, browser part (module-dms, `_pickSlot` / `_pickSource`,
- * DMS-FOLDER-KEY-001). Loaded with the window (`load-script`). Two things, both convenience — the
+ * DMS-FOLDER-KEY-001). Loaded with the window (`load-script`). Three things, both convenience — the
  * window works without them (Rule 7):
  *
  * 1. The CHOICE of an element that has just come into the folder. The server names it with
- *    `dms-pick-fresh {region, id, adjust}` (an upload, also of a picture that was already there; «Übernehmen»
- *    from the Drive). It is the only
+ *    `dms-pick-fresh {region, id, adjust}` (an upload, also of a picture that was already there; a picture of
+ *    the Drive that is in the folder already). It is the only
  *    one of its run → it is chosen: at once, or — `adjust`, «Bild anpassen» opens for it — when
  *    that dialog reports `dms-adjusted {region, id}`. With several nothing is chosen: a click does.
  *    Choosing = the picker's own form, submitted by its hidden button; the server judges the id like
  *    that of a clicked tile and answers with the commands that fill the field.
  *    A film has no id until its window «Video zuordnen» is applied: its run says `video` instead, and
  *    `dms-adjusted {region, id, video}` brings the id. All films of a run are ONE video.
+ *    Nor has a picture of the Drive that goes through «Bild anpassen»: `take` says that `id` is its source,
+ *    and `dms-adjusted {region, id, take}` brings the copy's id with the source it came from.
  *
- * 2. The enlargement by HOVER. The buttons open it by `popovertarget`; here a mouse resting on a
+ * 2. The switch «Bilder einzeln anpassen» is ONE for both tabs: its state goes into the tab links.
+ *
+ * 3. The enlargement by HOVER. The buttons open it by `popovertarget`; here a mouse resting on a
  *    picture does too, beside the tile, and leaving closes it again. A click keeps it open.
  */
 (function () {
@@ -27,7 +31,14 @@
     /* ── the choice ──────────────────────────────────────────────────────── */
 
     var fresh   = {};   // region → {ids, adjust} of the run whose commands are running
-    var pending = {};   // region → the element that waits for its «Bild anpassen», 'video' for a film's window
+    var pending = {};   // region → what waits for its «Bild anpassen» (keyOf)
+
+    /* What a run waits for: an element by its id, a film ('video'), the copy of a source ('take-<id>'). */
+    function keyOf(id, video, source) {
+        if (video === true) return 'video';
+        if (source > 0) return 'take-' + source;
+        return id > 0 ? id : null;
+    }
 
     function choose(region, id) {
         var root = document.querySelector('[data-dms-pick="' + CSS.escape(region) + '"]');
@@ -39,8 +50,9 @@
 
     /* A run's commands arrive one after the other in one go: decided after the last one. */
     _Z77.core.fetch.registerCommand('dms-pick-fresh', function (cmd) {
-        var id = cmd && cmd.video === true ? 'video' : parseInt(cmd && cmd.id, 10);
-        if (!(id === 'video' || id > 0) || typeof cmd.region !== 'string') return;
+        var number = parseInt(cmd && cmd.id, 10);
+        var id = cmd ? keyOf(number, cmd.video, cmd.take === true ? number : 0) : null;
+        if (id === null || typeof cmd.region !== 'string') return;
         var region = cmd.region;
         if (!fresh[region]) {
             fresh[region] = { ids: [], adjust: false };
@@ -59,13 +71,26 @@
 
     _Z77.core.fetch.registerCommand('dms-adjusted', function (cmd) {
         var id = parseInt(cmd && cmd.id, 10);
-        if (!(id > 0) || typeof cmd.region !== 'string' || pending[cmd.region] !== (cmd.video === true ? 'video' : id)) return;
+        if (!(id > 0) || typeof cmd.region !== 'string' || pending[cmd.region] !== keyOf(id, cmd.video, parseInt(cmd.take, 10))) return;
         // A film whose window was closed while it was saved, and the window of a next film is open: that one is waited for.
         var film = cmd.video === true ? document.querySelector('dialog[open] [data-dms-video]') : null;
         if (film && !film.hasAttribute('data-dms-saving')) return;
         delete pending[cmd.region];
         // After the commands of the same answer: the dialog closes first.
         setTimeout(function () { choose(cmd.region, id); }, 0);
+    });
+
+    /* ── the switch of both tabs ─────────────────────────────────────────── */
+
+    document.addEventListener('change', function (e) {
+        var box = e.target;
+        if (!box.matches || !box.matches('[data-dms-pick] input[name="adjust_each"]')) return;
+        box.closest('[data-dms-pick]').querySelectorAll('.dms-pick__tabs a[data-window-link]').forEach(function (tab) {
+            var url = new URL(tab.href, window.location.href);
+            if (box.checked) url.searchParams.set('adjust_each', '1');
+            else url.searchParams.delete('adjust_each');
+            tab.setAttribute('href', url.pathname + url.search);
+        });
     });
 
     /* ── the enlargement by hover ────────────────────────────────────────── */

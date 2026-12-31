@@ -45,6 +45,11 @@ use Z77\Core\DI,
  * existing one instead of a second copy, owner 2026-12-30): the dialog then says that a change shows
  * wherever the picture is used. It is only that sentence; no gate asks it.
  *
+ * `take=1` (the picker's «Aus dem Drive», DMS-DRIVE-TAKE-001): the picture is not in the folder yet, the
+ * dialog works on its source and «Übernehmen» makes the copy. Every request then carries the picker's state in
+ * its address, and {@see MediaSlotTrait::pickTaking()} judges folder and source anew; the source needs `read`,
+ * the folder `write`. Closed without «Übernehmen» nothing was stored.
+ *
  * URL (host-relative): `drive/adjust?ids=&pos=&region=&known=&type=` · `drive/adjust-apply` · `drive/adjust-preview`
  * · `drive/adjust-stage?id=` · `drive/adjust-file?id=&f=` · `drive/adjust-discard`.
  *
@@ -65,14 +70,17 @@ trait ImageAdjustTrait
     protected function adjustAction(): HtmlResponse|FetchResponse
     {
         $request = DI::getRequest();
-        $ids     = $this->adjustQueue((string) ($request->getGetParameter('ids') ?? $request->getGetParameter('id') ?? ''));
-        if ($ids === []) {
-            return $this->fetchError('Kein Bild zum Anpassen gefunden.');
-        }
-        $pos = max(0, min(count($ids) - 1, (int) $request->getGetParameter('pos')));
+        $asked   = (string) ($request->getGetParameter('ids') ?? $request->getGetParameter('id') ?? '');
 
         try {
-            return $this->adjustDialog($ids, $pos, self::adjustRegion($request->getGetParameter('region')), self::adjustType($request->getGetParameter('type')), self::adjustKnown($request->getGetParameter('known'), $ids));
+            $take = $this->adjustTaking((int) $asked);
+            $ids  = $take !== null ? [(int) $asked] : $this->adjustQueue($asked); // one picture is taken at a time
+            if ($ids === []) {
+                return $this->fetchError('Kein Bild zum Anpassen gefunden.');
+            }
+            $pos = max(0, min(count($ids) - 1, (int) $request->getGetParameter('pos')));
+
+            return $this->adjustDialog($ids, $pos, self::adjustRegion($request->getGetParameter('region')), self::adjustType($request->getGetParameter('type')), self::adjustKnown($request->getGetParameter('known'), $ids), $take);
         } catch (NotFoundException) {
             return $this->fetchError('Kein Bild zum Anpassen gefunden.');
         } catch (ImageAdjustRefused $e) {
@@ -101,17 +109,20 @@ trait ImageAdjustTrait
         $user = DI::getAuthService()->getCurrentUser();
         $by   = $user !== null && $user->isBackendRealm() && is_int($user->getId()) ? $user->getId() : null;
 
+        $take   = null;
+        $values = [
+            $id,
+            $this->adjustCrop($body),
+            (string) ($body['format'] ?? ''),
+            (string) ($body['quality'] ?? ''),
+            (string) ($body['sharpen'] ?? ''),
+            (string) ($body['seen_at'] ?? ''),
+            $by,
+            self::adjustType($body['image_type'] ?? null),
+        ];
         try {
-            $doc = ImageAdjustService::create()->apply(
-                $id,
-                $this->adjustCrop($body),
-                (string) ($body['format'] ?? ''),
-                (string) ($body['quality'] ?? ''),
-                (string) ($body['sharpen'] ?? ''),
-                (string) ($body['seen_at'] ?? ''),
-                $by,
-                self::adjustType($body['image_type'] ?? null),
-            );
+            $take = $this->adjustTaking($id);
+            $doc  = $take !== null ? $take['service']->copy(...[...$values, $take['folderId']]) : ImageAdjustService::create()->apply(...$values);
         } catch (ImageAdjustRefused $e) {
             // The dialog stays open with what the person set; the reason in the flash.
             $this->messageService->pushFlash('error', $e->getMessage());
@@ -119,10 +130,13 @@ trait ImageAdjustTrait
         } catch (ComputationBusy $e) {
             return $this->fetchError($e->getMessage());
         } catch (NotFoundException) {
-            return $this->fetchError('Bild anpassen nicht möglich (keine Verwaltungsrechte).');
+            return $this->fetchError($take !== null ? 'Dieses Bild gibt es hier nicht (mehr). Bitte neu wählen.' : 'Bild anpassen nicht möglich (keine Verwaltungsrechte).');
         } catch (\RuntimeException $e) {
             error_log("[dms] adjust of document {$id}: " . $e->getMessage());
-            return $this->fetchError('Fassungen konnten nicht gerechnet werden. Das Bild bleibt, wie es war.');
+            return $this->fetchError($take !== null ? $e->getMessage() : 'Fassungen konnten nicht gerechnet werden. Das Bild bleibt, wie es war.');
+        }
+        if ($take !== null) {
+            return $this->adjustTaken($id, $doc, self::adjustRegion($body['region'] ?? null));
         }
 
         $this->messageService->pushFlash('success', 'Bild «' . $doc->getDisplayName() . '» angepasst');
@@ -154,6 +168,37 @@ trait ImageAdjustTrait
     }
 
     /**
+     * What a `take=1` request works with, null = the document of the request itself is adjusted.
+     *
+     * @return array{service: ImageAdjustService, query: string, notice: ?string, folderId: \Closure(): int}|null
+     * @throws ImageAdjustRefused
+     */
+    private function adjustTaking(int $id): ?array
+    {
+        if (DI::getRequest()->getGetParameter('take') !== '1') {
+            return null;
+        }
+
+        // A host may mount the Drive without the picker: nothing is taken there.
+        return method_exists($this, 'pickTaking') ? $this->pickTaking($id) : throw new ImageAdjustRefused('Ablageort nicht gefunden.');
+    }
+
+    /** The answer once a source was copied: its dialog closes, the picker hears of the copy (`take` = the source). */
+    private function adjustTaken(int $sourceId, Document $copy, ?string $region): FetchResponse
+    {
+        $id      = (int) $copy->getId();
+        $failure = \Z77\Module\Dms\Services\SaveService::imageFailure($id);
+        $this->messageService->pushFlash($failure === null ? 'success' : 'error', 'Bild «' . $copy->getDisplayName() . '» übernommen' . ($failure !== null ? '. ' . $failure : ''));
+
+        return $this->fetch()
+            ->setStatus('success')
+            ->setData(['id' => $id, 'name' => $copy->getDisplayName()])
+            ->addCommand('refresh-region', ['name' => (string) $region])
+            ->addCommand('dms-adjust-close', ['id' => $sourceId])
+            ->addCommand('dms-adjusted', ['region' => (string) $region, 'id' => $id, 'take' => $sourceId]);
+    }
+
+    /**
      * The comparison for the dialog's values (step «Vorschau»): `success {original, ours}` with
      * the two pictures' addresses and weights, `throttled {message}` when the person asked too
      * often, an error otherwise. Nothing is stored on the document.
@@ -171,7 +216,8 @@ trait ImageAdjustTrait
         }
 
         try {
-            $out = ImageAdjustService::create()->preview(
+            $take = $this->adjustTaking($id);
+            $out  = ($take['service'] ?? ImageAdjustService::create())->preview(
                 $id,
                 $this->adjustCrop($body),
                 (string) ($body['format'] ?? ''),
@@ -190,7 +236,7 @@ trait ImageAdjustTrait
             return $this->fetch()->setStatus('error')->setData(['message' => 'Die Vorschau liess sich nicht rechnen.']);
         }
 
-        $file = $this->groupBase() . '/drive/adjust-file?id=' . $id . '&f=';
+        $file = $this->groupBase() . '/drive/adjust-file?id=' . $id . ($take !== null ? '&' . $take['query'] : '') . '&f=';
         $out['original']['url'] = $file . rawurlencode($out['original']['name']);
         $out['ours']['url']     = $file . rawurlencode($out['ours']['name']);
         unset($out['original']['name'], $out['ours']['name']);
@@ -207,7 +253,7 @@ trait ImageAdjustTrait
             throw new NotFoundException('Nicht gefunden.');
         }
         try {
-            $file = ImageAdjustService::create()->stage($id);
+            $file = ($this->adjustTaking($id)['service'] ?? ImageAdjustService::create())->stage($id);
         } catch (ImageAdjustRefused | ComputationBusy $e) {
             throw new NotFoundException($e->getMessage());
         }
@@ -224,7 +270,11 @@ trait ImageAdjustTrait
         if ($this->readableDoc($id) === null) {
             throw new NotFoundException('Nicht gefunden.');
         }
-        $file = ImageAdjustService::create()->file($id, $name); // gated, the name checked
+        try {
+            $file = ($this->adjustTaking($id)['service'] ?? ImageAdjustService::create())->file($id, $name); // gated, the name checked
+        } catch (ImageAdjustRefused $e) {
+            throw new NotFoundException($e->getMessage());
+        }
 
         return $this->bytes((string) file_get_contents($file['path']), 'vorschau', $file['mime']);
     }
@@ -242,8 +292,8 @@ trait ImageAdjustTrait
             return $this->fetchError('Invalid token');
         }
         try {
-            ImageAdjustService::create()->discard($id);
-        } catch (NotFoundException) {
+            ($this->adjustTaking($id)['service'] ?? ImageAdjustService::create())->discard($id);
+        } catch (NotFoundException | ImageAdjustRefused) {
             return $this->fetchError('Dokument nicht gefunden');
         }
 
@@ -257,13 +307,16 @@ trait ImageAdjustTrait
      *
      * @param list<int> $ids
      * @param list<int> $known the pictures of the queue that were already in the folder
+     * @param array{service: ImageAdjustService, query: string, notice: ?string, folderId: \Closure(): int}|null $take
      * @throws NotFoundException|ImageAdjustRefused
      */
-    private function adjustDialog(array $ids, int $pos, ?string $region = null, ?string $typeName = null, array $known = []): HtmlResponse
+    private function adjustDialog(array $ids, int $pos, ?string $region = null, ?string $typeName = null, array $known = [], ?array $take = null): HtmlResponse
     {
         $id    = $ids[$pos];
-        $state = ImageAdjustService::create()->state($id, $typeName);
-        $url   = $this->adjustUrl($ids, $region, $known);
+        $state = ($take['service'] ?? ImageAdjustService::create())->state($id, $typeName);
+        $query = $take['query'] ?? '';
+        $url   = $this->adjustUrl($ids, $region, $known, $query);
+        $post  = $query !== '' ? '?' . $query : '';
         /** @var Document $doc */
         $doc   = $state['doc'];
         /** @var ImageProfile $type */
@@ -291,12 +344,12 @@ trait ImageAdjustTrait
                 'known'      => implode(',', $known),
                 'notice'     => implode(' ', array_filter([
                     in_array($id, $known, true) ? 'Dieses Bild war schon im Ordner. Was du hier änderst, gilt überall, wo es verwendet wird.' : null,
-                    $region !== null ? MediaField::copyNotice($doc) : null,
+                    $take !== null ? $take['notice'] : ($region !== null ? MediaField::copyNotice($doc) : null),
                 ])) ?: null,
-                'stageUrl'   => $this->groupBase() . '/drive/adjust-stage?id=' . $id,
-                'applyUrl'   => $this->groupBase() . '/drive/adjust-apply',
-                'previewUrl' => $this->groupBase() . '/drive/adjust-preview',
-                'discardUrl' => $this->groupBase() . '/drive/adjust-discard',
+                'stageUrl'   => $this->groupBase() . '/drive/adjust-stage?id=' . $id . ($query !== '' ? '&' . $query : ''),
+                'applyUrl'   => $this->groupBase() . '/drive/adjust-apply' . $post,
+                'previewUrl' => $this->groupBase() . '/drive/adjust-preview' . $post,
+                'discardUrl' => $this->groupBase() . '/drive/adjust-discard' . $post,
                 'entityCsrf' => DI::getCsrfService()->generateEntityToken('document', $id),
                 'qualities'  => ImageAdjustService::QUALITY_STEPS,
             ],
@@ -316,11 +369,12 @@ trait ImageAdjustTrait
      *
      * @param list<int> $ids
      * @param list<int> $known
+     * @param string    $query the state of a `take=1` queue, '' = none
      */
-    private function adjustUrl(array $ids, ?string $region, array $known = []): string
+    private function adjustUrl(array $ids, ?string $region, array $known = [], string $query = ''): string
     {
         return $this->groupBase() . '/drive/adjust?ids=' . implode(',', $ids) . ($region !== null ? '&region=' . rawurlencode($region) : '')
-            . ($known !== [] ? '&known=' . implode(',', $known) : '') . '&pos=';
+            . ($known !== [] ? '&known=' . implode(',', $known) : '') . ($query !== '' ? '&' . $query : '') . '&pos=';
     }
 
     /**

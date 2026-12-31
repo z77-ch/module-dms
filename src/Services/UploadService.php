@@ -5,6 +5,7 @@ namespace Z77\Module\Dms\Services;
 use Z77\Core\DI;
 use Z77\Core\Exception\NotFoundException;
 use Z77\Module\Dms\Images\DocumentKind;
+use Z77\Module\Dms\Images\ImageAdjustment;
 use Z77\Module\Dms\Images\ImageTypeRenderer;
 use Z77\Module\Dms\Images\UploadTypes;
 use Z77\Module\Dms\Entities\Document;
@@ -213,10 +214,13 @@ final class UploadService
      * folder is one document: the one that is there is handed back, untouched. A taken name counts
      * up («see-2.jpg»), nothing is ever overwritten.
      *
+     * With `$adjustment` the copy is stored as the person set it before it existed; then only a NEW copy is
+     * made: one that came into the folder meanwhile is refused, its crop may be somebody else's.
+     *
      * @throws \Z77\Core\Exception\NotFoundException no `read` on the source, no `write` on the target
      * @throws \RuntimeException                     the picture is not taken, with the reason
      */
-    public function copyFrom(Document $source, int $targetFolderId, ?int $createdBy = null): Document
+    public function copyFrom(Document $source, int $targetFolderId, ?int $createdBy = null, ?ImageAdjustment $adjustment = null): Document
     {
         $this->authz->require('document', (int) $source->getId(), 'read');
         $this->authz->require('folder', $targetFolderId, 'write');
@@ -232,17 +236,16 @@ final class UploadService
                 ? 'Dieses Bild passt nicht in diesen Ordner: Es ist zu klein, hat Transparenz oder ist kein JPG, PNG oder WebP.'
                 : 'Dieses Bild lässt sich nicht übernehmen: Es ist inaktiv oder kein JPG, PNG oder WebP.');
         }
-        // The image types that can meet it: the list's, else the partition's `default` where that is one.
-        $types    = $rule->list?->imageTypes ?? (($rule->profile?->isImageType() ?? false) ? [$rule->profile] : []);
         $original = $this->saveService->imageSource($source)['path'] ?? throw new \RuntimeException('Das Original dieses Bildes fehlt.');
 
         // Looked up and stored under one lock: two clicks at once give one document.
-        return $this->saveService->underImageLock(function () use ($docs, $source, $original, $types, $targetFolderId, $createdBy): Document {
+        return $this->saveService->underImageLock(function () use ($docs, $source, $original, $targetFolderId, $createdBy, $adjustment): Document {
+            $there = $this->copyIn($source, $targetFolderId);
+            if ($there !== null) {
+                return $adjustment === null ? $there : throw new ImageAdjustRefused('Dieses Bild liegt inzwischen in diesem Ordner. Bitte «Bild anpassen» schliessen und das Bild noch einmal übernehmen.', ImageAdjustRefused::STALE);
+            }
             $taken = [];
             foreach ($docs->listByFolder($targetFolderId) as $doc) {
-                if ($doc->getChecksum() === $source->getChecksum() && $this->authz->allows('document', (int) $doc->getId(), 'read')) {
-                    return $doc;
-                }
                 $taken[mb_strtolower($doc->getOriginalName())] = true;
             }
 
@@ -254,20 +257,31 @@ final class UploadService
                 return $this->store(
                     new UploadedFile(self::freeName($source, $taken), $temp, (int) filesize($temp)),
                     $targetFolderId,
-                    null,
+                    $adjustment?->type->name,
                     false,
                     $createdBy,
                     false,
                     null,
                     false,
-                    // «Bild anpassen» follows; a folder of JPG types alone has no use for a transparent one.
-                    array_filter($types, static fn ($type): bool => $type->format !== 'jpg') !== [],
-                    $source,
+                    copyOf: $source,
+                    adjustment: $adjustment,
                 );
             } finally {
                 @unlink($temp);
             }
         });
+    }
+
+    /** The same picture, already in that folder and readable for this person, or null ({@see copyFrom()} hands it back). */
+    public function copyIn(Document $source, int $targetFolderId): ?Document
+    {
+        foreach (DocumentService::create()->listByFolder($targetFolderId) as $doc) {
+            if ($doc->getChecksum() === $source->getChecksum() && $this->authz->allows('document', (int) $doc->getId(), 'read')) {
+                return $doc;
+            }
+        }
+
+        return null;
     }
 
     /** Whether a document's original can be taken over into a folder of this list (null = any still picture) — by its record alone. */
@@ -309,6 +323,7 @@ final class UploadService
         bool $isHttpUpload,
         bool $adjustEach = false,
         ?Document $copyOf = null,
+        ?ImageAdjustment $adjustment = null,
     ): Document {
         $list = $this->saveService->folderRules()->of($folderId)->list;
         if ($list !== null && !$list->takes($file->originalName, $file->sniffMime())) {
@@ -349,6 +364,8 @@ final class UploadService
             // transparent picture into a JPG type is then stored instead of refused.
             adjustEach: $adjustEach,
             copyOf: $copyOf,
+            imageChoice: $adjustment?->choice,
+            adjustment: $adjustment,
         );
 
         $existing = $this->findLiveByName($folderId, $file->originalName);

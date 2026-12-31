@@ -8,11 +8,13 @@ use Z77\Imaging\ImagingException;
 use Z77\Imaging\Probe;
 use Z77\Module\Dms\Entities\Document;
 use Z77\Module\Dms\Images\DocumentKind;
+use Z77\Module\Dms\Images\ImageAdjustment;
 use Z77\Module\Dms\Images\ImageAdjustPreview;
 use Z77\Module\Dms\Images\ImageChoice;
 use Z77\Module\Dms\Images\ImageOutputSettings;
 use Z77\Module\Dms\Images\ImageProfile;
 use Z77\Module\Dms\Images\ImageTypeRenderer;
+use Z77\Module\Dms\Types\FolderRule;
 use Z77\Module\Dms\ValueObjects\ActivityEvent;
 use Z77\Shared\Throttle\FileThrottle;
 
@@ -31,6 +33,10 @@ use Z77\Shared\Throttle\FileThrottle;
  * Two people on one picture (§8): the dialog carries the record's stamp (`image.at`) it was
  * opened with; «Übernehmen» compares it under the lock and refuses a stale one — never a silent
  * overwrite.
+ *
+ * A picture that is still to be COPIED into a folder ({@see forCopyInto()}, the media picker's «Aus dem
+ * Drive», DMS-DRIVE-TAKE-001): the same dialog on the source, with the types of that folder. The source is
+ * only read (`read`, not `manage`) and never written; {@see copy()} stores the copy, {@see apply()} refuses.
  *
  * The preview: the master (crop at the largest size, lossless, unsharpened) is computed once per
  * picture and crop under the installation's lock; each change of format, quality or sharpening
@@ -61,6 +67,7 @@ final class ImageAdjustService
         private FileThrottle $throttle,
         private int $previewLimit = self::PREVIEW_LIMIT,
         private int $previewWindow = self::PREVIEW_WINDOW,
+        private ?FolderRule $copyInto = null,
     ) {}
 
     public static function create(): self
@@ -74,13 +81,22 @@ final class ImageAdjustService
         );
     }
 
+    /** This service for pictures that are to be copied into a folder with this rule; the caller judged folder and source. */
+    public function forCopyInto(FolderRule $rule): self
+    {
+        $copy           = clone $this;
+        $copy->copyInto = $rule;
+
+        return $copy;
+    }
+
     /**
      * Whether a document is a picture that can be adjusted at all, whoever asks: a still JPEG / PNG /
      * WebP that its folder gives an image type, not «Original ausliefern».
      */
     public function isAdjustable(Document $doc): bool
     {
-        return $this->typesOf($doc) !== [];
+        return $this->typesOf($this->asCopy($doc)) !== [];
     }
 
     /**
@@ -139,7 +155,8 @@ final class ImageAdjustService
             'defaults'    => $this->defaults($type),
             'formats'     => array_values(array_filter(ImageOutputSettings::FORMATS, fn (string $f): bool => $this->save->imageRenderer()->writes($f))),
             'transparent' => $this->transparent($doc),
-            'seenAt'      => (string) ($image['at'] ?? ''),
+            // A copy has no record yet: what may not change under the dialog are the source's bytes.
+            'seenAt'      => $this->copyInto !== null ? $doc->getChecksum() : (string) ($image['at'] ?? ''),
         ];
     }
 
@@ -226,7 +243,7 @@ final class ImageAdjustService
      */
     public function file(int $id, string $name): array
     {
-        $this->authz->require('document', $id, 'manage');
+        $this->gate($id);
         $path = $this->previews->find($id, $name);
         if ($path === null) {
             throw new NotFoundException('Preview not found.');
@@ -243,7 +260,7 @@ final class ImageAdjustService
     /** The dialog was closed or moved on: its files go. Gated like the rest. @throws NotFoundException */
     public function discard(int $id): void
     {
-        $this->authz->require('document', $id, 'manage');
+        $this->gate($id);
         $this->previews->discard($id);
     }
 
@@ -258,6 +275,9 @@ final class ImageAdjustService
      */
     public function apply(int $id, ?array $crop, string $format, string $quality, string $sharpen, string $seenAt, ?int $by, ?string $typeName = null): Document
     {
+        if ($this->copyInto !== null) {
+            throw new \LogicException('ImageAdjustService: a picture to be copied is stored by copy().');
+        }
         [$doc, $type] = $this->target($id, $typeName);
         [$rect, $choice] = $this->validated($doc, $type, $crop, $format, $quality, $sharpen);
 
@@ -280,7 +300,54 @@ final class ImageAdjustService
     }
 
     /**
-     * The document and the image type it is computed as, gated on `manage`.
+     * «Übernehmen» for a picture that is to be copied: only now the copy is stored, computed with this crop
+     * and these values. `$folderId` is asked last, after everything that can refuse: it may make the folder.
+     *
+     * @param array<string, mixed>|null $crop the posted `x`, `y`, `w`, `h`
+     * @param string $seenAt the checksum the dialog was opened with
+     * @param \Closure(): int $folderId
+     * @throws NotFoundException|ImageAdjustRefused|\Z77\Module\Dms\Images\ComputationBusy
+     * @throws \RuntimeException the picture is not taken, with the reason
+     */
+    public function copy(int $id, ?array $crop, string $format, string $quality, string $sharpen, string $seenAt, ?int $by, ?string $typeName, \Closure $folderId): Document
+    {
+        if ($this->copyInto === null) {
+            throw new \LogicException('ImageAdjustService: no folder to copy into.');
+        }
+        [$doc, $type]    = $this->target($id, $typeName);
+        [$rect, $choice] = $this->validated($doc, $type, $crop, $format, $quality, $sharpen);
+        if ($doc->getChecksum() !== $seenAt) {
+            throw new ImageAdjustRefused('Das Bild wurde inzwischen geändert. Bitte den Dialog neu laden.', ImageAdjustRefused::STALE);
+        }
+        $copy = UploadService::create()->copyFrom($doc, $folderId(), $by, new ImageAdjustment($type, $rect, $choice));
+        $this->previews->discard($id);
+
+        return $copy;
+    }
+
+    /** `manage` on the picture; the source of a copy is only read. @throws NotFoundException */
+    private function gate(int $id): void
+    {
+        $this->authz->require('document', $id, $this->copyInto !== null ? 'read' : 'manage');
+    }
+
+    /** What the copy of a source will start as: nothing of the source's own type, crop or marks. Never stored. */
+    private function asCopy(Document $doc): Document
+    {
+        if ($this->copyInto === null) {
+            return $doc;
+        }
+        $copy = clone $doc;
+        $copy->setProfile(null);
+        $copy->setImage([]);
+        $copy->setShowOriginal(false);
+        $copy->setKept(null);
+
+        return $copy;
+    }
+
+    /**
+     * The document and the image type it is computed as, gated ({@see gate()}).
      *
      * @param string|null $typeName the type the person chose; must be one the folder allows
      * @return array{0: Document, 1: ImageProfile}
@@ -288,14 +355,15 @@ final class ImageAdjustService
      */
     private function target(int $id, ?string $typeName = null): array
     {
-        $this->authz->require('document', $id, 'manage');
+        $this->gate($id);
         $doc   = $this->docs->get($id);
+        $doc   = $doc !== null ? $this->asCopy($doc) : null;
         $types = $doc !== null ? $this->typesOf($doc) : [];
         if ($types === []) {
             throw new NotFoundException('No adjustable image.');
         }
         $type = $typeName === null
-            ? $this->save->folderRules()->of($doc->getFolderId())->imageProfileFor($doc)
+            ? $this->ruleOf($doc)->imageProfileFor($doc)
             : $types[$typeName] ?? throw new ImageAdjustRefused('Diesen Bildtyp gibt es in diesem Ordner nicht. Bitte den Dialog neu laden.');
 
         return [$doc, $type];
@@ -313,7 +381,7 @@ final class ImageAdjustService
             || !ImageTypeRenderer::isEligibleMime($doc->getMimeType()) || $doc->getWidth() === null || $doc->getHeight() === null) {
             return [];
         }
-        $rule = $this->save->folderRules()->of($doc->getFolderId());
+        $rule = $this->ruleOf($doc);
         if ($rule->passTypeOf($doc) !== null) {
             return []; // stored unchanged: there is nothing to adjust
         }
@@ -322,6 +390,11 @@ final class ImageAdjustService
         }
 
         return $rule->profile?->isImageType() ? [$rule->profile->name => $rule->profile] : [];
+    }
+
+    private function ruleOf(Document $doc): FolderRule
+    {
+        return $this->copyInto ?? $this->save->folderRules()->of($doc->getFolderId());
     }
 
     /**

@@ -47,6 +47,9 @@ final class SaveRequest
         // The picture whose original is stored again ({@see UploadService::copyFrom()}): its image
         // texts go along, `meta.copiedFrom` names it, the activity is `document.copied`.
         public readonly ?\Z77\Module\Dms\Entities\Document $copyOf = null,
+        // The copy is stored as a person set it in «Bild anpassen» before it existed (DMS-DRIVE-TAKE-001):
+        // its crop instead of the centre. Its type and choice are named by `profile` and `imageChoice`.
+        public readonly ?\Z77\Module\Dms\Images\ImageAdjustment $adjustment = null,
     ) {}
 
     /**
@@ -55,6 +58,6 @@ final class SaveRequest
      */
     public function passedThrough(string $mime): self
     {
-        return new self(...['mimeType' => $mime, 'profile' => null, 'showOriginal' => false, 'imageChoice' => null, 'adjustEach' => false] + get_object_vars($this));
+        return new self(...['mimeType' => $mime, 'profile' => null, 'showOriginal' => false, 'imageChoice' => null, 'adjustEach' => false, 'adjustment' => null] + get_object_vars($this));
     }
 }

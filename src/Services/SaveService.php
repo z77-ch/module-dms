@@ -15,6 +15,7 @@ use Z77\Module\Dms\Blob\BlobStorage;
 use Z77\Module\Dms\Blob\LocalBlobStorage;
 use Z77\Persistence\Resolver\UnifiedEntityManager;
 use Z77\Module\Dms\Images\ComputationLock;
+use Z77\Module\Dms\Images\ImageAdjustment;
 use Z77\Module\Dms\Images\DocumentKind;
 use Z77\Module\Dms\Images\GdImageProcessor;
 use Z77\Module\Dms\Images\ImageChoice;
@@ -397,7 +398,7 @@ final class SaveService
             $turned      = $this->orientDimensions($doc, $orientation);
             $doc->setTransparent($passed === null ? $this->transparencyOf($id, $ext, $req->mimeType) : null);
             $variants    = $typed !== null
-                ? $this->imageTypeVariants($doc, null, $orientation, $typed, $req->createdBy)
+                ? $this->imageTypeVariants($doc, null, $orientation, $typed, $req->createdBy, $req->adjustment)
                 : $this->variantsFromStoredOriginal($id, $ext, $passed !== null ? $this->adminPreviewSpecs() : $this->legacySpecs($profile, $showOriginal), $orientation);
             if ($variants !== [] || $turned || $typed !== null || $doc->getTransparent() !== null) {
                 $doc->setVariants($variants);
@@ -1833,14 +1834,15 @@ final class SaveService
     /**
      * The Drive previews `s` / `m` by GD (decision 5), then the type's sizes by the adapter from the
      * stored original's path, and the `image` record on the document. The crop starts at the
-     * centre (a differing aspect is marked); the person's format, quality and sharpening come
+     * centre (a differing aspect is marked) unless a person set it before the picture was stored
+     * (`$adjustment`); the person's format, quality and sharpening come
      * with `$typed['choice']`. A failure leaves original and previews and no size of the type.
      *
      * @param string|null $bytes the original when already in memory (the byte paths), else read for GD only
      * @param array{type: ImageProfile, compute: bool, choice: ?ImageChoice} $typed
      * @return array<string, array<string, mixed>> the variant rows
      */
-    private function imageTypeVariants(Document $doc, ?string $bytes, int $orientation, array $typed, ?int $by): array
+    private function imageTypeVariants(Document $doc, ?string $bytes, int $orientation, array $typed, ?int $by, ?ImageAdjustment $adjustment = null): array
     {
         $id   = (int) $doc->getId();
         $ext  = $doc->getExt();
@@ -1860,10 +1862,14 @@ final class SaveService
 
         $width  = $doc->getWidth();
         $height = $doc->getHeight();
-        $crop   = $width !== null && $height !== null ? ImageTypeRenderer::centreCrop($width, $height, $type->aspect()) : null;
+        $crop   = match (true) {
+            $adjustment !== null                => $adjustment->crop,
+            $width !== null && $height !== null => ImageTypeRenderer::centreCrop($width, $height, $type->aspect()),
+            default                             => null,
+        };
         $record = [
             'crop'     => $crop,
-            'cropAuto' => $crop !== null,
+            'cropAuto' => $crop !== null && $adjustment === null,
             'choice'   => self::choiceArray($typed['choice']),
             'by'       => $by,
             'at'       => gmdate('c'),
