@@ -6,7 +6,8 @@
  * field's, the head only says where one is.
  *
  * Two tabs, links that load this window again: «In diesem Ordner» (the upload into the folder and its
- * elements, a click chooses; a content area's folder may be still to come, `folder` is then its place) and «Aus dem Drive» ({@see _pickSource.tpl.php}). A folder without a
+ * elements, a click chooses; a content area's folder may be still to come, `folder` is then its place) and «Aus dem Drive» ({@see _pickSource.tpl.php}). Where no picture can
+ * be taken the second is not there, and the first stands without a tab bar. A folder without a
  * configured type has no type lines, a slot that cannot open shows the sentence and nothing else.
  *
  * `data-dms-pick` + `data-dms-pick-take`: `media-pick.js` sends the choice form for an element that
@@ -22,6 +23,7 @@
  * @var string      $title
  * @var string|null $refusal     why there is no picker here: shown alone
  * @var bool        $drive       the tab «Aus dem Drive»
+ * @var bool        $sourceTab   whether there is that tab
  * @var string|null $uploadNote  why nothing can come into the folder
  * @var array{name: string, up: list<string>, mode: string} $folder  tab «In diesem Ordner», as all below
  * @var list<string> $imageLine  «Kachel hoch · 1100 × 1600 · WebP», one per image type
@@ -48,10 +50,12 @@ $tab = static fn (string $text, string $href, bool $active): string => '<a class
     <?php if ($refusal !== null): ?>
     <p class="be-list__empty"><?= e($refusal) ?></p>
     <?php else: ?>
+    <?php if ($sourceTab): ?>
     <nav class="be-viewtabs dms-pick__tabs" aria-label="Woher">
         <?= $tab('In diesem Ordner', MediaField::url($pickUrl, $keep), !$drive) ?>
         <?= $tab('Aus dem Drive', MediaField::url($pickUrl, $keep + ['view' => 'drive']), $drive) ?>
     </nav>
+    <?php endif; ?>
     <section class="dms-pick__main" aria-label="<?= $drive ? 'Aus dem Drive' : 'In diesem Ordner' ?>">
         <?php if ($drive): ?>
         <?php if ($sources === null): ?>

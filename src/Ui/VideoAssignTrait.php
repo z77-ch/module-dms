@@ -37,7 +37,7 @@ use Z77\Core\DI,
  *
  * Gates (Rule 7): everything goes through {@see VideoTypeService} and {@see ChunkedUploadService}, which
  * judge it again at «Übernehmen» — the uploads are the caller's own and begun for the folder, `write` on
- * the folder for a new video, `manage` on a stored one (the picker: {@see VideoTypeService::inSlot()}). Every action is `#[Fetch]`; the POSTs of the window
+ * the folder for a new video, `manage` on a stored one (the picker: `write` on its folder, {@see VideoTypeService::inSlot()}). Every action is `#[Fetch]`; the POSTs of the window
  * carry the per-entity token besides.
  *
  * URL (host-relative): `drive/video?folder=|doc=&uploads=[&type=&assign=&shown=&fresh=&name=&part=1][&region=]`

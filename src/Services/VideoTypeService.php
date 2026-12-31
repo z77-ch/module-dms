@@ -36,9 +36,10 @@ use Z77\Shared\ValueObjects\UploadedFile;
  * every file passes the check of ITS size from what the server's probe read.
  *
  * **In the picker of one folder** ({@see inSlot()}) `write` on that folder is enough for the stored videos
- * in it (owner 2026-12-30: a team works on one element of the website): it adds a file to a free size and
- * changes a poster, which can be taken from the film again. A stored file never goes that way: it is
- * deleted for good, no version and no trash keeps it. Replacing or removing one takes `manage`, as everywhere.
+ * in it, for every change: add a size, change a poster (owner 2026-12-30: a team works on one element of the
+ * website), replace or remove a stored file (owner 2026-12-31). A replaced or removed file is deleted for good,
+ * no version and no trash keeps it. Not covered: a NEW video that takes the name of a stored one
+ * ({@see apply()} with `$overwrite`) asks for `manage` on that one, in the picker too.
  *
  * Two people on one video: the window carries the record's stamp (`video.at`); it is compared under
  * the lock and a stale one is refused — never a silent overwrite.
@@ -115,11 +116,10 @@ final class VideoTypeService
      * folder's list has it. This is how a size is added later: the caller
      * names the DOCUMENT, never a file name (owner 2026-12-29), and the uploads were begun for its
      * folder. A video whose type the list does not have (it was moved here, or the config changed): the
-     * stored files are proposed for the sizes they pass. `keep` = the caller may not replace or remove a
-     * stored file: a size that has one takes no upload, with the reason.
+     * stored files are proposed for the sizes they pass.
      *
      * @param list<string> $uploadIds
-     * @return array<string, mixed> as {@see state()}, and `keep`
+     * @return array<string, mixed> as {@see state()}
      * @throws NotFoundException|VideoAssignRefused|ChunkUploadException
      */
     public function stateOf(int $documentId, array $uploadIds = [], ?string $typeName = null): array
@@ -172,22 +172,10 @@ final class VideoTypeService
                 $assigned[$size] = $key;
             }
         }
-        $keep = !$this->mayReplace($documentId);
-        foreach ($keep ? array_keys($staged) : [] as $id) {
-            foreach ($assigned as $size => $key) {
-                if (str_starts_with($key, self::STORED)) {
-                    $files[$id]['fits'][$size] ??= self::keptFile();
-                }
-            }
-            if ($files[$id]['proposed'] !== null && $files[$id]['fits'][$files[$id]['proposed']] !== null) {
-                $files[$id]['proposed'] = null;
-            }
-        }
 
         return [
             'type'     => $type,
             'types'    => $types,
-            'keep'     => $keep,
             'name'     => $doc->getDisplayName(),
             'seenAt'   => $set->seenAt,
             // The size of the stored original, which may be replaced but not removed; null = its size is not
@@ -274,9 +262,6 @@ final class VideoTypeService
                         $this->pass($type->sizes[$size], $type->sizes[$size]->judgeDimensions($set->files[$from]['w'], $set->files[$from]['h']));
                     }
                     $sources[$size] = $from;
-                }
-                if (array_diff(array_map('strval', array_keys($set->files)), array_filter($sources, 'is_string')) !== [] && !$this->mayReplace($documentId)) {
-                    throw new VideoAssignRefused('Eine gespeicherte Datei ersetzen oder entfernen darf nur, wer das Video verwalten darf.');
                 }
                 $leading = $this->leading($type, $set, $sources, $sameType);
                 if ($name !== null && ($clean = self::cleanName($name)) !== '') {
@@ -441,7 +426,7 @@ final class VideoTypeService
 
     /**
      * A stored display video the caller may change: `manage` on it, or in the picker of its folder
-     * `write` on that folder (what this right does not cover: {@see mayReplace()}).
+     * `write` on that folder.
      *
      * @return array{0: Document, 1: VideoSet}
      * @throws NotFoundException|VideoAssignRefused
@@ -462,17 +447,6 @@ final class VideoTypeService
         $this->assertOpen($doc);
 
         return [$doc, $set];
-    }
-
-    /** Whether a stored file may be replaced or removed: its bytes are gone then. */
-    private function mayReplace(int $documentId): bool
-    {
-        return $this->authz->allows('document', $documentId, 'manage');
-    }
-
-    private static function keptFile(): string
-    {
-        return 'Diese Grösse hat schon eine Datei. Ersetzen darf sie nur, wer das Video verwalten darf.';
     }
 
     /**

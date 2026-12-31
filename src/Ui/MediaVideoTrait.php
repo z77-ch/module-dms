@@ -31,8 +31,8 @@ use Z77\Core\DI,
  * yet `pick-chunk-begin` makes it; the others then have nothing to work on.
  *
  * The field's video (`value`, sent by `media-field.js`) is the target when it is a display video in the
- * slot: the files ADD to it, for which `write` on the slot is enough (owner 2026-12-30; replacing or
- * removing a stored file takes `manage`: {@see VideoTypeService::inSlot()}). Anything else in the field → a new video. The browser names no other document.
+ * slot: the files add to it or replace a stored size, for which `write` on the slot is enough (owner 2026-12-30
+ * and 2026-12-31: {@see VideoTypeService::inSlot()}). Anything else in the field → a new video. The browser names no other document.
  *
  * One run = one video. A new one that came alone is chosen after «Übernehmen», like a single picture:
  * `dms-pick-fresh {video}` with the staged file, `dms-adjusted {video}` with the answer, `media-pick.js`

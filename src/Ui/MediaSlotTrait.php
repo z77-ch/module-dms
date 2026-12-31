@@ -41,7 +41,8 @@ use Z77\Core\DI,
  *   - «In diesem Ordner» — the folder's elements (a click chooses, as in the picker without a slot)
  *     and the upload into it, films through {@see MediaVideoTrait};
  *   - «Aus dem Drive» (`view=drive`) — the pictures of the whole readable Drive that fit
- *     ({@see MediaSources}), as tiles with an enlargement; only its «Übernehmen» takes one.
+ *     ({@see MediaSources}), as tiles with an enlargement; only its «Übernehmen» takes one. Not there,
+ *     neither tab nor request, where no picture can be taken ({@see pickNoPictures()}).
  *
  *   POST `pick-copy` `doc=<id>` — «Übernehmen»: {@see UploadService::copyFrom()} into the slot, then
  *   «Bild anpassen» over the picker. Applied there, `media-pick.js` sends the picker's own choice
@@ -151,9 +152,7 @@ trait MediaSlotTrait
         $keep = $this->pickKeep($state, $origin);
         $back = MediaField::url($this->pickUrl(), $keep + ['view' => self::PICK_VIEW_DRIVE]);
         $why  = $this->pickUploadRefusal($folder, $state['public']);
-        if ($why === null && !MediaField::accepts($state['accept'], 'image')) {
-            $why = 'Dieses Feld nimmt nur Videos.';
-        }
+        $why ??= $this->pickNoPictures($state, $this->pickSlotRule($folder)->list);
         if ($why !== null) {
             return $this->pickRefuse($fetch, $why, $back);
         }
@@ -249,6 +248,21 @@ trait MediaSlotTrait
         };
     }
 
+    /**
+     * Why «Aus dem Drive», which offers pictures alone, has nothing for this picker whatever the Drive
+     * holds; null = it may have.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function pickNoPictures(array $state, ?FolderTypeList $list): ?string
+    {
+        return match (true) {
+            !MediaField::accepts($state['accept'], 'image')  => 'Dieses Feld nimmt nur Videos.',
+            $list !== null && $list->imageTypes === []       => 'Dieser Ordner nimmt nur Videos.',
+            default                                          => null,
+        };
+    }
+
     /** Whether a picture can be taken over into a folder of this list: what `copyFrom()` will ask of it. */
     private function pickTakes(Document $source, ?FolderTypeList $list): bool
     {
@@ -315,12 +329,17 @@ trait MediaSlotTrait
     {
         $folder  = $this->pickSlotFolder($state);
         $refusal = is_string($folder) ? $folder : null;
+        $list    = $refusal === null ? $this->pickSlotRule($folder)->list : null;
         $drive   = $refusal === null && DI::getRequest()->getGetParameter('view') === self::PICK_VIEW_DRIVE;
+        $noDrive = $refusal === null ? $this->pickNoPictures($state, $list) : null;
         $label   = $state['label'] !== '' ? $state['label'] : match (true) {
             $refusal !== null            => '',
             $folder instanceof AreaPlace => $folder->path[count($folder->path) - 1],
             default                      => $folder->getName(),
         };
+        if ($drive && $noDrive !== null) {
+            $refusal = $noDrive;
+        }
 
         $vm = [
             'target'     => $state['target'],
@@ -333,11 +352,12 @@ trait MediaSlotTrait
             'title'      => $label !== '' ? $label . ' auswählen' : 'Auswählen',
             'refusal'    => $refusal,
             'drive'      => $drive,
+            'sourceTab'  => $noDrive === null,
             'uploadNote' => $refusal === null ? $this->pickUploadRefusal($folder, $state['public']) : null,
         ];
         if ($refusal === null) {
             $vm += $drive
-                ? ['sources' => $vm['uploadNote'] === null ? $this->pickSourceGrid($state, $this->pickSlotRule($folder)->list, $keep) : null]
+                ? ['sources' => $vm['uploadNote'] === null ? $this->pickSourceGrid($state, $list, $keep) : null]
                 : $this->pickSlotVm($state, $folder, $keep, $vm['uploadNote'] === null);
             $this->help->attach('Documents/DriveController/pick.help', MediaField::NS, [], 'Hilfe: Bild oder Video auswählen');
         }
@@ -409,9 +429,7 @@ trait MediaSlotTrait
      */
     private function pickSourceGrid(array $state, ?FolderTypeList $list, array $keep): array
     {
-        // Pictures only are copied: a field for films has nothing to take from there.
-        $folders = MediaField::accepts($state['accept'], 'image') ? $this->folderRepo()->findAll() : [];
-        $sources = new MediaSources($folders, $list, $this->docService(), Authz::create());
+        $sources = new MediaSources($this->folderRepo()->findAll(), $list, $this->docService(), Authz::create());
         $nodes   = $sources->nodes();
         $find    = (new ListDefinition('dms-pick-source', [
             Column::search('f_name', 'Dateiname', '1fr', 'newest', Parsers::text()),

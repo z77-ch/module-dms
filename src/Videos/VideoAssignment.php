@@ -14,14 +14,12 @@ final class VideoAssignment
      * @param array<string, array<string, mixed>> $files    `files` of the state
      * @param array<string, string>               $assigned size => key of its file, each file once
      * @param string|null                         $leading  the size of the stored original
-     * @param bool                                $keep     no stored file may be removed
      */
     private function __construct(
         public readonly VideoType $type,
         private readonly array $files,
         public readonly array $assigned,
         private readonly ?string $leading,
-        private readonly bool $keep,
     ) {
     }
 
@@ -59,7 +57,7 @@ final class VideoAssignment
             }
         }
 
-        return new self($type, $files, $assigned, $state['leading'] ?? null, $state['keep'] ?? false);
+        return new self($type, $files, $assigned, $state['leading'] ?? null);
     }
 
     /**
@@ -89,8 +87,8 @@ final class VideoAssignment
                 // A stored file keeps its size also when the config asks for more by now.
                 'passes'   => $file !== null && $size->judgeDimensions($file['w'], $file['h']) === null,
                 'options'  => $options,
-                // The stored original may be replaced, never removed; with `keep` no stored file goes.
-                'required' => $key !== null && ($name === $this->leading || ($this->keep && $file['stored'])),
+                // The stored original may be replaced, never removed.
+                'required' => $key !== null && $name === $this->leading,
                 'missing'  => $key === null ? "Grösse {$size->label()} fehlt." : null,
             ];
         }
