@@ -23,6 +23,7 @@ use Z77\Core\DI,
     Z77\Module\Dms\Services\Authz,
     Z77\Module\Dms\Services\ImageAdjustService,
     Z77\Module\Dms\Services\UploadService,
+    Z77\Module\Dms\Types\FolderRules,
     Z77\Module\Dms\Types\FolderTypeList
 ;
 
@@ -324,7 +325,7 @@ trait MediaPickerTrait
         $upload       = $folder !== null && $uploadNote === null;
         // The shown folder's image type: the upload's line, hint and switch (as in the Drive).
         $imageType    = $upload ? $this->folderImageType((int) $folder->getId()) : null;
-        $uploadPolicy = $upload ? $this->pickUploadPolicy($state['accept'], $imageType !== null ? $this->imageHintOf($imageType) : null) : null;
+        $uploadPolicy = $upload ? $this->pickUploadPolicy($state['accept'], $imageType !== null ? $this->imageHintOf(FolderRules::create()->of((int) $folder->getId())->list, $imageType) : null) : null;
 
         return [
             'target'       => $state['target'],
@@ -454,7 +455,11 @@ trait MediaPickerTrait
                 'dims'      => ($doc->getWidth() && $doc->getHeight()) ? $doc->getWidth() . ($slot ? ' × ' : '×') . $doc->getHeight() : null,
                 'choosable' => $reason === null,
                 'reason'    => $reason,
-                'note'      => $kept && $reason === null ? 'Alter Stand: wird beim Wählen neu berechnet' : null,
+                'note'      => match (true) {
+                    !$kept || $reason !== null => null,
+                    $docs->keptPasses($doc)    => 'Alter Stand',
+                    default                    => 'Alter Stand: wird beim Wählen neu berechnet',
+                },
             ];
         }
 

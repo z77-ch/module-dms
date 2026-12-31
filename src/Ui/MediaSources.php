@@ -52,7 +52,7 @@ final class MediaSources
         $active = [];
         foreach ($docs->listAll() as $doc) {
             $folderId = (int) $doc->getFolderId();
-            if (!UploadService::isCopySource($doc, $list) || !$doc->isActive() || !$this->mayRead($folderId)) {
+            if (!UploadService::isCopySource($doc, $list) || $docs->passTypeOf($doc) !== null || !$doc->isActive() || !$this->mayRead($folderId)) {
                 continue;
             }
             // Both follow from the document's own setting and its folder alone.

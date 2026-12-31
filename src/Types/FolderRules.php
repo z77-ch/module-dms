@@ -7,6 +7,7 @@ use Z77\Module\Dms\Entities\Document;
 use Z77\Module\Dms\Entities\Folder;
 use Z77\Module\Dms\Images\ImageProfile;
 use Z77\Module\Dms\Images\ImageProfileRegistry;
+use Z77\Module\Dms\Passes\PassTypeRegistry;
 use Z77\Module\Dms\Videos\VideoTypeRegistry;
 use Z77\Persistence\Resolver\UnifiedEntityManager;
 
@@ -27,6 +28,7 @@ final class FolderRules
         private ImageProfileRegistry $images,
         private ?VideoTypeRegistry $videos = null,
         private ?FolderTypeRegistry $lists = null,
+        private ?PassTypeRegistry $passes = null,
     ) {
     }
 
@@ -144,10 +146,11 @@ final class FolderRules
     /** @param list<string> $path */
     private function rule(string $ident, array $path, ?string $assigned): FolderRule
     {
-        $this->lists ??= FolderTypeRegistry::fromConfig($this->images, $this->videos);
+        $this->passes ??= PassTypeRegistry::fromConfig($this->images, $this->videos);
+        $this->lists  ??= FolderTypeRegistry::fromConfig($this->images, $this->videos, $this->passes);
         $list = $this->lists->listFor($ident, $path);
 
-        return new FolderRule($ident, $list, $list === null ? $this->unlistedProfile($ident, $assigned) : null);
+        return new FolderRule($ident, $list, $list === null ? $this->unlistedProfile($ident, $assigned) : null, $this->passes);
     }
 
     /**

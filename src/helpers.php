@@ -1,6 +1,7 @@
 <?php
 
 use Z77\Module\Dms\Images\MediaSrcset;
+use Z77\Module\Dms\Passes\MediaFile;
 use Z77\Module\Dms\Services\DocumentService;
 use Z77\Module\Dms\Videos\MediaVideo;
 
@@ -74,7 +75,8 @@ if (!function_exists('mediaSrcset')) {
      *   <?php endif; ?>
      *
      * Returns null when the id or path names no image that `/media` hands to anybody (not uploaded,
-     * wrong slug, ambiguous, deleted, not public, inactive), and for an image-type document
+     * wrong slug, ambiguous, deleted, not public, inactive), for a picture that was passed through
+     * ({@see mediaFile()}), and for an image-type document
      * without its sizes («Fassungen fehlen» — never its original instead). `src` is the largest
      * candidate, `width`/`height` are its own; `srcset` is '' only for an image without measured
      * sizes (an SVG). Still `e()`-escape every value. The service is built once per request.
@@ -119,5 +121,33 @@ if (!function_exists('mediaVideo')) {
         $videos ??= new MediaVideo(DocumentService::create());
 
         return $videos->of($document);
+    }
+}
+
+if (!function_exists('mediaFile')) {
+    /**
+     * A document that a pass-through type took unchanged (an animated GIF, a plain MP4, a Lottie animation), addressed by its
+     * document id (int) or its structural slug path (string): address, type name, MIME, size
+     * ({@see \Z77\Module\Dms\Passes\MediaFile::of()}). For a field that may hold any of the three
+     * families a template asks {@see mediaSrcset()}, then {@see mediaVideo()}, then this one; each answers null
+     * for what is not its own.
+     *
+     *   <?php if (($f = mediaFile($id)) && str_starts_with($f['mime'], 'image/')): ?>
+     *   <img src="<?= e($f['url']) ?>" alt="<?= e($f['alt']) ?>"
+     *        <?php if ($f['width']): ?>width="<?= e((string) $f['width']) ?>" height="<?= e((string) $f['height']) ?>"<?php endif; ?>>
+     *   <?php endif; ?>
+     *
+     * `width` / `height` are null where the file states none. Returns null when the id or path names no
+     * passed-through document that `/media` hands to anybody. Still `e()`-escape every value. The service is
+     * built once per request.
+     *
+     * @return array{url: string, type: string, mime: string, ext: string, width: ?int, height: ?int, bytes: int, alt: string, caption: string}|null
+     */
+    function mediaFile(int|string $document): ?array
+    {
+        static $files = null;
+        $files ??= new MediaFile(DocumentService::create());
+
+        return $files->of($document);
     }
 }

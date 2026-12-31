@@ -314,6 +314,9 @@ final class ImageAdjustService
             return [];
         }
         $rule = $this->save->folderRules()->of($doc->getFolderId());
+        if ($rule->passTypeOf($doc) !== null) {
+            return []; // stored unchanged: there is nothing to adjust
+        }
         if ($rule->list !== null) {
             return $rule->list->imageTypes;
         }

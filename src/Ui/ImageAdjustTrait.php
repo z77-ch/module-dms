@@ -11,10 +11,13 @@ use Z77\Core\DI,
     Z77\Shared\Upload\ImageHint,
     Z77\Module\Dms\Entities\Document,
     Z77\Module\Dms\Images\ComputationBusy,
+    Z77\Module\Dms\Images\DocumentKind,
     Z77\Module\Dms\Images\ImageProfile,
+    Z77\Module\Dms\Passes\PassType,
     Z77\Module\Dms\Services\ImageAdjustRefused,
     Z77\Module\Dms\Services\ImageAdjustService,
     Z77\Module\Dms\Types\FolderRule,
+    Z77\Module\Dms\Types\FolderTypeList,
     Z77\Module\Dms\Videos\VideoType
 ;
 
@@ -432,20 +435,28 @@ trait ImageAdjustTrait
     /**
      * What an upload into a folder names BEFORE a file is chosen: a line per type of its list — without
      * a list the partition's `default` where that is an image type — and the hint the component checks a
-     * picture against. Both lists empty = the folder names no type.
+     * picture against. All lists empty = the folder names no type.
      *
-     * @return array{image: list<string>, video: list<string>, hint: ?ImageHint}
+     * @param string $accept what the field takes ({@see MediaField::accept()}): only the types it lets through
+     * @return array{image: list<string>, video: list<string>, pass: list<string>, hint: ?ImageHint}
      */
-    private function folderTypeLines(FolderRule $rule): array
+    private function folderTypeLines(FolderRule $rule, string $accept = ''): array
     {
         $images = $rule->list !== null
             ? array_values($rule->list->imageTypes)
             : (($rule->profile?->isImageType() ?? false) ? [$rule->profile] : []);
+        $images = MediaField::accepts($accept, DocumentKind::Image->value) ? $images : [];
+        $videos = MediaField::accepts($accept, DocumentKind::Video->value) ? array_values($rule->list?->videoTypes ?? []) : [];
+        $passes = array_values(array_filter($rule->list?->passTypes ?? [], static fn (PassType $type): bool => array_filter(
+            $type->kinds,
+            static fn (string $kind): bool => MediaField::accepts($accept, (string) DocumentKind::fromMime(PassType::KINDS[$kind], $kind)?->value),
+        ) !== []));
 
         return [
             'image' => array_map(fn (ImageProfile $type): string => $this->imageTypeLine($type), $images),
-            'video' => array_map(fn (VideoType $type): string => $this->videoTypeLine($type), array_values($rule->list?->videoTypes ?? [])),
-            'hint'  => $images !== [] ? $this->imageHintOf(...$images) : null,
+            'video' => array_map(fn (VideoType $type): string => $this->videoTypeLine($type), $videos),
+            'pass'  => array_map(static fn (PassType $type): string => $type->line(), $passes),
+            'hint'  => $images !== [] ? $this->imageHintOf($rule->list, ...$images) : null,
         ];
     }
 
@@ -464,9 +475,10 @@ trait ImageAdjustTrait
     /**
      * The upload component's hint for a target folder of these types (UPLOAD-IMAGE-001). With several
      * it says only what ALL of them ask for — the smallest width, the smallest height, JPG only —, since
-     * the server picks the type by the picture: no picture is warned of or held back wrongly.
+     * the server picks the type by the picture: no picture is warned of or held back wrongly. It is not
+     * asked of the kinds a pass-through type of the list names: such a file may never meet an image type.
      */
-    private function imageHintOf(ImageProfile ...$types): ImageHint
+    private function imageHintOf(?FolderTypeList $list, ImageProfile ...$types): ImageHint
     {
         $widths  = [];
         $heights = [];
@@ -484,7 +496,7 @@ trait ImageAdjustTrait
         }
         $least = static fn (array $sizes): ?int => in_array(null, $sizes, true) ? null : min($sizes);
 
-        return new ImageHint($least($widths), $least($heights), $opaque);
+        return new ImageHint($least($widths), $least($heights), $opaque, array_merge(...array_map(static fn (PassType $type): array => $type->kinds, array_values($list?->passTypes ?? []))));
     }
 
     /**

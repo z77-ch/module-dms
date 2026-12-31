@@ -50,7 +50,7 @@ final class UploadTypes
     ];
 
     /** A browser renders these as a page or script — never accepted BY EXTENSION. */
-    private const PAGE = ['html', 'htm', 'xhtml', 'svg', 'svgz', 'js', 'mjs'];
+    public const PAGE = ['html', 'htm', 'xhtml', 'svg', 'svgz', 'js', 'mjs'];
 
     /** @var array<string, string> ext => stored MIME */
     private array $extra = [];

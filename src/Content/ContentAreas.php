@@ -8,6 +8,7 @@ use Z77\Module\Dms\Entities\Document;
 use Z77\Module\Dms\Entities\Folder;
 use Z77\Module\Dms\Images\ImageProfile;
 use Z77\Module\Dms\Images\ImageProfileRegistry;
+use Z77\Module\Dms\Passes\PassTypeRegistry;
 use Z77\Module\Dms\Services\Authz;
 use Z77\Module\Dms\Services\DocumentService;
 use Z77\Module\Dms\Services\ModuleDrive;
@@ -169,7 +170,8 @@ final class ContentAreas
      * Refused, with nothing written: an area nobody declared; a document that does not exist or lies in the
      * trash; a sealed one (a vault is opened by a person) and one under retention (a record, no website
      * picture); one that lies in the folder of another area (one document serves one area, the second gets a
-     * copy); a picture or display video whose type the content partition does not define with the same sizes —
+     * copy); a picture or display video whose type the content partition does not define with the same sizes, or
+     * a passed-through file whose type is not defined there for its kind —
      * templates look the type up in the partition the document lies in, the page would change.
      *
      * @throws AreaRefused
@@ -193,7 +195,7 @@ final class ContentAreas
                 throw new AreaRefused("{$what} gehört schon zum Bereich «{$area}». Ein zweiter Bereich braucht eine eigene Kopie.");
             }
             if (($missing = $this->missingType($doc)) !== null) {
-                throw new AreaRefused("{$what} ist als «{$doc->getProfile()}» gerechnet. {$missing}");
+                throw new AreaRefused("{$what} ist als «{$doc->getProfile()}» " . ($this->documents->passTypeOf($doc) !== null ? 'gespeichert' : 'gerechnet') . ". {$missing}");
             }
         }
         $this->documents->keepIn($doc, (int) $this->partition()->folderAt(...$path)->getId());
@@ -232,12 +234,17 @@ final class ContentAreas
     private function missingType(Document $doc): ?string
     {
         $name = $doc->getProfile();
+        if ($this->documents->passTypeOf($doc) !== null) {
+            $to = $this->targetIdent();
+
+            return PassTypeRegistry::fromConfig()->get($to, (string) $name)?->names($doc->getExt()) ? null
+                : "passTypesConfig.inc.php braucht diesen Typ mit '{$doc->getExt()}' auch unter '{$to}', sonst zeigt die Seite es nicht.";
+        }
         if ($name === null || ($doc->getImage() === [] && !$doc->isDisplayVideo())) {
             return null; // legacy sizes: read from the document alone
         }
         $from  = (string) $this->documents->partitionIdentOf((int) $doc->getFolderId());
-        $root  = $this->documents->findModule(ContentDocuments::MODULE_KEY)?->root();
-        $to    = $root?->getKey() ?? $this->documents->moduleTargetKey(ContentDocuments::MODULE_KEY);
+        $to    = $this->targetIdent();
         $types = $doc->isDisplayVideo() ? VideoTypeRegistry::fromConfig() : ImageProfileRegistry::fromConfig();
         $sizes = static function (string $ident) use ($types, $name): mixed {
             $type = $types->get($ident, $name);
@@ -252,6 +259,12 @@ final class ContentAreas
         return $sizes($from) == $sizes($to) ? null
             : ($doc->isDisplayVideo() ? 'videoTypesConfig' : 'imageProfilesConfig')
                 . ".inc.php braucht diesen Typ mit denselben Grössen auch unter '{$to}', sonst zeigt die Seite es anders.";
+    }
+
+    /** The name the type configs know the content partition by, also before it exists. */
+    private function targetIdent(): string
+    {
+        return $this->documents->findModule(ContentDocuments::MODULE_KEY)?->root()->getKey() ?? $this->documents->moduleTargetKey(ContentDocuments::MODULE_KEY);
     }
 
     /**

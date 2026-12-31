@@ -6,13 +6,13 @@
  */
 ?>
 <h3>Bild oder Video auswählen</h3>
-<p>Das Feld gehört zu einem festen Ordner im Drive. Dieser Ordner bestimmt, welche Bild- und Videotypen möglich sind. Du musst weder einen Ordner noch einen Typ wählen. Steht im Fenster keine Zeile «Bildtyp» oder «Videotyp», ist der Ordner an keinen Typ gebunden: Eine Datei wird gespeichert, wie sie ist, ein Bild in den üblichen Grössen.</p>
+<p>Das Feld gehört zu einem festen Ordner im Drive. Dieser Ordner bestimmt, was möglich ist. Du musst weder einen Ordner noch einen Typ wählen. Steht im Fenster keine Zeile «Bildtyp», «Videotyp» oder «Unverändert», ist der Ordner an keinen Typ gebunden: Eine Datei wird gespeichert, wie sie ist, ein Bild in den üblichen Grössen.</p>
 
 <h3>In diesem Ordner</h3>
 <p>Zeigt, was schon im Ordner liegt. <strong>Ein Klick auf ein Bild oder ein Video wählt es</strong>, das Fenster schliesst sich. Was jetzt im Feld steht, ist umrandet.</p>
 <p>Mit <strong>Dateien hierher ziehen</strong> oder <strong>auswählen</strong> lädst du neue Dateien in den Ordner. Gibt es den Ordner noch nicht, entsteht er mit der ersten Datei. Eine einzelne neue Datei steht danach gleich im Feld. Bei mehreren wählst du mit einem Klick.</p>
 <p><strong>Das Bild liegt schon im Ordner</strong> (gleicher Name, gleicher Inhalt): Es gibt keine zweite Kopie, das vorhandene Bild kommt ins Feld. Mit <strong>Bilder einzeln anpassen</strong> öffnet sich vorher «Bild anpassen» für das vorhandene Bild. <strong>Eine Änderung daran gilt überall, wo dieses Bild verwendet wird.</strong> Anpassen darf es nur, wer es hochgeladen hat oder verwalten darf.</p>
-<p><strong>Alter Stand: wird beim Wählen neu berechnet</strong> steht bei einem Bild, das von der bisherigen Website übernommen wurde. Dein Klick rechnet es auf den Bildtyp dieses Ordners, mit dem Ausschnitt in der Mitte. Darfst du es anpassen, öffnet sich gleich «Bild anpassen». <strong>Der neue Ausschnitt gilt sofort überall, wo dieses Bild verwendet wird</strong>, auch wenn du das Formular danach nicht speicherst.</p>
+<p><strong>Alter Stand: wird beim Wählen neu berechnet</strong> steht bei einem Bild, das von der bisherigen Website übernommen wurde. Dein Klick rechnet es auf den Bildtyp dieses Ordners, mit dem Ausschnitt in der Mitte. Darfst du es anpassen, öffnet sich gleich «Bild anpassen». <strong>Der neue Ausschnitt gilt sofort überall, wo dieses Bild verwendet wird</strong>, auch wenn du das Formular danach nicht speicherst. Steht nur «Alter Stand», wird nichts gerechnet, zum Beispiel bei einem animierten GIF.</p>
 <ul>
     <li>Der Bildtyp ergibt sich aus der Form: hoch oder quer.</li>
     <li>Ein zu kleines Bild wird gespeichert, mit einem Hinweis. Es wird nicht vergrössert.</li>
@@ -29,6 +29,14 @@
     <li><strong>Ein neues Video mit dem Namen eines vorhandenen:</strong> Überschreiben darf es nur, wer das vorhandene Video hochgeladen hat oder verwalten darf.</li>
 </ul>
 
+<h3>Unverändert</h3>
+<p>Steht im Fenster die Zeile «Unverändert», nimmt der Ordner die genannten Dateien, wie sie sind, zum Beispiel ein animiertes GIF oder eine Lottie-Animation (JSON). Es gibt dafür weder «Bild anpassen» noch «Video zuordnen»; die Datei muss vorher fertig sein.</p>
+<ul>
+    <li>Hat der Ordner auch einen Bildtyp, gilt das nur für Bilder, die sich bewegen. Ein Bild ohne Bewegung (JPG, PNG, WebP) bekommt den Bildtyp. Ein GIF ohne Bewegung wird abgelehnt: als JPG, PNG oder WebP hochladen.</li>
+    <li>Hat der Ordner einen Videotyp, wird jedes MP4 von ihm geprüft.</li>
+    <li>Eine Lottie-Animation darf höchstens 2 MB gross sein. Abgelehnt wird sie, wenn sie Skript (Expressions), HTML oder Adressen enthält. Abhilfe beim Exportieren: Expressions umwandeln, Bilder einbetten, Schriften als Formen speichern.</li>
+</ul>
+
 <h3>Aus dem Drive</h3>
 <p>Diesen Reiter gibt es nur, wenn das Feld und sein Ordner Bilder nehmen. Videos kommen immer über das Hochladen.</p>
 <p>Zeigt die Bilder aus allen Ordnern, die du lesen darfst, die neusten zuerst. <strong>Ordner</strong> grenzt auf einen Ordner und seine Unterordner ein.</p>
@@ -40,7 +48,7 @@
 <ul>
     <li>Es ist <strong>zu klein</strong> für alle Bildtypen dieses Ordners. Hochladen geht trotzdem.</li>
     <li>Es ist durchsichtig, und der Ordner speichert nur JPG.</li>
-    <li>Es ist kein JPG, PNG oder WebP. Videos kommen nur über das Hochladen.</li>
+    <li>Es ist kein JPG, PNG oder WebP, oder es ist eine Animation. Videos und Animationen kommen nur über das Hochladen.</li>
     <li>Es ist inaktiv oder versiegelt.</li>
     <li>Du darfst den Ordner nicht lesen.</li>
 </ul>

@@ -22,7 +22,8 @@ final class GifStripper
 {
     private const KEEP_APPLICATIONS = ['NETSCAPE2.0', 'ANIMEXTS1.0', 'ICCRGBG1012'];
 
-    public function strip(ByteStream $in, ByteSink $out): void
+    /** @return int the number of pictures: more than one = it moves */
+    public function strip(ByteStream $in, ByteSink $out): int
     {
         $header = $in->read(6);
         if ($header !== 'GIF87a' && $header !== 'GIF89a') {
@@ -54,7 +55,7 @@ final class GifStripper
                 }
                 $out->write("\x3B");
 
-                return; // anything after the trailer is not read
+                return $images; // anything after the trailer is not read
             } else {
                 throw new MalformedImage(sprintf('An unknown GIF block 0x%02X.', $introducer));
             }

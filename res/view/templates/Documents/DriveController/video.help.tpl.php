@@ -7,7 +7,7 @@
 ?>
 <h3>Videos für die Website: «Video zuordnen»</h3>
 <p>Ein Video der Website (Slider, Kachel) hochladen, seine Dateien den Grössen zuordnen, das Poster wählen, später eine Grösse ergänzen oder ersetzen.</p>
-<p>Ein Ordner kann einen <strong>Videotyp</strong> haben (z.B. «Slider · 1920 × 800, 768 × 1024 · MP4»): Ein Video besteht dann aus einer MP4-Datei je Grösse, zum Beispiel eine für den Computer und eine fürs Handy. Die Ablage rechnet Videos nicht um, sie prüft sie.</p>
+<p>Ein Ordner kann einen <strong>Videotyp</strong> haben (z.B. «Slider · 1920 × 800, 768 × 1024 · MP4»): Ein Video besteht dann aus einer MP4-Datei je Grösse, zum Beispiel eine für den Computer und eine fürs Handy. Die Ablage rechnet Videos nicht um, sie prüft sie. Steht beim Ordner statt eines Videotyps eine Zeile «Unverändert» mit MP4, nimmt er einen Film jeder Grösse, wie er ist, ohne «Video zuordnen».</p>
 <p>Lade alle Dateien <strong>eines</strong> Videos zusammen hoch. Danach öffnet sich «Video zuordnen». Gespeichert ist bis dahin nichts, erst <strong>Übernehmen</strong> speichert; schliessen verwirft die Dateien. Eine vergessene Datei ziehst du einfach in dieses Fenster.</p>
 <p>Eine Datei wird abgelehnt, wenn sie zu klein ist, die falsche Form hat oder nicht als <strong>H.264</strong> gespeichert ist (Handys speichern oft HEVC). Der Grund steht bei der Datei. Abhilfe: das Video mit H.264 und den verlangten Massen neu exportieren.</p>
 <section data-help-field="video_type">

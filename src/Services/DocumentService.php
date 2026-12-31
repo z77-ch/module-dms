@@ -19,6 +19,9 @@ use Z77\Module\Dms\Images\Metadata\ExifOrientation;
 use Z77\Module\Dms\Images\Metadata\ImageMetadataStripper;
 use Z77\Module\Dms\Images\Metadata\StripOutcome;
 use Z77\Module\Dms\Images\UploadTypes;
+use Z77\Module\Dms\Passes\PassMarks;
+use Z77\Module\Dms\Passes\PassType;
+use Z77\Module\Dms\Passes\PassTypeRegistry;
 use Z77\Module\Dms\Entities\AccessControlEntry;
 use Z77\Module\Dms\Entities\Document;
 use Z77\Module\Dms\Entities\Folder;
@@ -88,11 +91,14 @@ final class DocumentService
 
     /**
      * What each folder says about its files, resolved once per instance for the marks
-     * ({@see imageMarks()}, {@see videoMarks()}).
+     * ({@see imageMarks()}, {@see videoMarks()}, {@see passMarks()}).
      *
      * @var array<int, \Z77\Module\Dms\Types\FolderRule>
      */
     private array $folderRules = [];
+
+    /** Read on first use ({@see passTypeOf()}). */
+    private ?PassTypeRegistry $passes = null;
 
     public function __construct(
         private DocumentRepository $documents,
@@ -1038,7 +1044,7 @@ final class DocumentService
     /**
      * The live document a template names: by its id (what a form field stores) or by the structural
      * slug path of its original (`'front/kacheln/see.jpg'`; a variant's path names none). The one
-     * resolver behind {@see \mediaSrcset()} and {@see \mediaVideo()}. No gate: the caller asks
+     * resolver behind {@see \mediaSrcset()}, {@see \mediaVideo()} and {@see \mediaFile()}. No gate: the caller asks
      * {@see isPubliclyDelivered()}.
      */
     public function named(int|string $document): ?Document
@@ -1575,6 +1581,12 @@ final class DocumentService
         if ($from !== $folderId && ($refusal = $this->saveService->moveRefusal($doc, $folderId)) !== null) {
             throw new \RuntimeException($refusal);
         }
+        // What the target passes through is of that type from now on; what was passed through and meets image
+        // types there is a picture without a type, which the recomputation gives one. Kept stock goes as it is.
+        if ($from !== $folderId && !$doc->isKept() && !$this->saveService->passInto($doc, $folderId)
+            && $this->passTypeOf($doc) !== null && $this->saveService->folderRules()->of($folderId)->list !== null) {
+            $doc->setProfile(null);
+        }
 
         $this->relocate($doc, $folderId, $this->saveService->folderRules()->of($folderId)->slugIgnoresExt());
         if ($recompute && $this->needsImageRecompute($doc)) {
@@ -1768,12 +1780,22 @@ final class DocumentService
     }
 
     /**
+     * Whether a pass-through type of its folder names a kept picture, by its record alone: the choice then
+     * gives it that type. Beside image types the content decides ({@see computeKept()}).
+     */
+    public function keptPasses(Document $doc): bool
+    {
+        return $doc->isKept() && $this->folderRuleOf($doc)->list?->passTypeNaming($doc->getExt()) !== null;
+    }
+
+    /**
      * A person chose a kept picture in the picker of its folder (owner 2026-12-30: «erst bei auswahl mit
      * dem picker soll die neue berechnung durchgeführt werden»): computed as the type of the folder, like
      * an upload there, and the mark goes. `write` on the folder is enough — the folder belongs to one
      * element of the website and a team works on it; the picture itself belongs to nobody. Everywhere
      * else a change of the variants takes `manage` ({@see recomputeImage()}, {@see ImageAdjustService}).
-     * One that is not kept (any more: two clicks at once) is handed back as it is.
+     * One that is not kept (any more: two clicks at once) is handed back as it is. A file that a pass-through
+     * type of the folder takes (an animated GIF) is not computed: it gets that type, and the mark goes.
      *
      * @param int $folderId the folder the picker is bound to; the document must lie in it
      * @throws NotFoundException  no such document in the folder, or no `write` on it
@@ -1796,6 +1818,20 @@ final class DocumentService
             unset($this->folderRules[$folderId]);
             $list = $this->folderRuleOf($doc)->list;
             if ($list === null) {
+                return $doc;
+            }
+            try {
+                $passes = $this->saveService->passInto($doc, $folderId);
+            } catch (\RuntimeException $e) {
+                throw new ImageAdjustRefused($e->getMessage());
+            }
+            if ($passes) {
+                $doc->setKept(null);
+                $doc->setShowOriginal(false);
+                $doc->setUpdatedAt(gmdate('c'));
+                $this->em->persist($doc);
+                $this->em->flush();
+
                 return $doc;
             }
             if (($refusal = $this->saveService->moveRefusal($doc, $folderId)) !== null) {
@@ -1857,6 +1893,35 @@ final class DocumentService
     public function videoMarks(Document $doc): array
     {
         return $doc->isDisplayVideo() ? VideoMarks::of($doc, $this->folderRuleOf($doc)->videoTypeFor($doc)) : [];
+    }
+
+    /**
+     * The marks of a passed-through document for the Drive ({@see PassMarks}), derived against the list of its
+     * folder now; empty for every other document.
+     *
+     * @return array<string, string> mark => German label
+     */
+    public function passMarks(Document $doc): array
+    {
+        $type = $this->passTypeOf($doc);
+
+        return $type === null ? [] : PassMarks::of($doc, $type, $this->folderRuleOf($doc)->list);
+    }
+
+    /**
+     * What a document was passed through as, unchanged ({@see PassTypeRegistry::of()}), in the partition it lies
+     * in; null = it was not. The config is read with the first document that records a type.
+     */
+    public function passTypeOf(Document $doc): ?PassType
+    {
+        $name = $doc->getProfile();
+        if ($name === null || $doc->getFolderId() === null || $doc->getImage() !== [] || $doc->isDisplayVideo()
+            || !($this->passes ??= PassTypeRegistry::fromConfig())->knows($name)) {
+            return null; // told without the config or a walk through the folders
+        }
+        $ident = $this->partitionIdentOf($doc->getFolderId());
+
+        return $ident === null ? null : $this->passes->of($ident, $doc);
     }
 
     private function folderRuleOf(Document $doc): \Z77\Module\Dms\Types\FolderRule

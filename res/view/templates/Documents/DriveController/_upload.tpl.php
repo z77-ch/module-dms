@@ -25,11 +25,12 @@
  * @var array{base:string, chunkBytes:int, max:int} $chunkTransport config of the `dms-chunk` transport
  * @var list<string> $targetImages  image types of the folder shown first («Kachel · 1100 × 1600 · WebP»), [] = none
  * @var list<string> $targetVideos  its video types («Slider · 1920 × 800, 768 × 1024 · MP4»), [] = none
+ * @var list<string> $targetPasses  its pass-through types («Animation · GIF · bis 3 MB»), [] = none
  *
  * Types (DMS-IMAGE-OUT-001 stage 5, DMS-FOLDER-KEY-001): each folder option carries the lines of ALL
- * the types the folder takes (`data-dms-image-type`, `data-dms-video-type`, JSON lists) and, with an
+ * the types the folder takes (`data-dms-image-type`, `data-dms-video-type`, `data-dms-pass-type`, JSON lists) and, with an
  * image type, its upload hint (`data-upload-image`, the component checks size and transparency before
- * sending). Under «Zielordner» stand «Bildtyp: …» and «Videotyp: …»; the switch «Bilder einzeln anpassen» (`adjust_each`, `data-upload-image-adjust`; both pieces from
+ * sending). Under «Zielordner» stand «Bildtyp: …», «Videotyp: …» and «Unverändert: …»; the switch «Bilder einzeln anpassen» (`adjust_each`, `data-upload-image-adjust`; both pieces from
  * `partials/uploadImageType`, shared with the media picker's upload) opens «Bild anpassen»
  * for the run's pictures, and «Originalbild unverändert ausliefern» is offered only in a folder
  * without any type (elsewhere the server ignores it). drive.js follows a change of the target; without it the server's
@@ -44,11 +45,11 @@ ob_start();
         <p class="be-form__hint">Es gibt noch keinen Ordner. Bitte zuerst einen Ordner anlegen.</p>
         <?php else: ?>
         <?= $this->partial('partials/folderField', ['selectId' => 'dms-upload-folder', 'nodes' => $folderOptions, 'selected' => $folderId], 'Z77\\Module\\Dms') ?>
-        <?= $this->partial('partials/uploadImageType', ['part' => 'line', 'typeLine' => $targetImages, 'videoLine' => $targetVideos, 'live' => true], 'Z77\\Module\\Dms') ?>
+        <?= $this->partial('partials/uploadImageType', ['part' => 'line', 'typeLine' => $targetImages, 'videoLine' => $targetVideos, 'passLine' => $targetPasses, 'live' => true], 'Z77\\Module\\Dms') ?>
         <?php endif; ?>
     </div>
     <?= $this->partial('partials/uploadImageType', ['part' => 'switch', 'typeLine' => $targetImages, 'live' => true], 'Z77\\Module\\Dms') ?>
-    <div class="be-form__field" data-z77-field-wrapper data-dms-upload-original<?= $targetImages !== [] || $targetVideos !== [] ? ' hidden' : '' ?>>
+    <div class="be-form__field" data-z77-field-wrapper data-dms-upload-original<?= $targetImages !== [] || $targetVideos !== [] || $targetPasses !== [] ? ' hidden' : '' ?>>
         <label class="be-switch">
             <input type="checkbox" class="be-switch__input" name="show_original" value="1">
             <span class="be-switch__track"><span class="be-switch__thumb"></span></span>

@@ -26,6 +26,7 @@ use Z77\Module\Dms\Images\Metadata\ExifOrientation;
 use Z77\Module\Dms\Images\UploadTypes;
 use Z77\Module\Dms\Images\VariantSpec;
 use Z77\Module\Dms\Entities\Document;
+use Z77\Module\Dms\Passes\PassContent;
 use Z77\Module\Dms\Types\FolderRule;
 use Z77\Module\Dms\Types\FolderRules;
 use Z77\Module\Dms\Types\FolderTypeList;
@@ -61,6 +62,10 @@ use Z77\Shared\ValueObjects\UploadedFile;
  * stored. The file's content decides which type it gets ({@see listedImageType()},
  * {@see saveSingleVideo()}), never a request. A folder without a list refuses nothing and follows its
  * profile ({@see FolderRule}).
+ *
+ * **Pass-through types** (DMS-PASS-TYPE-001, content-area-folder-bauplan §11): asked first on every byte
+ * path ({@see passed()}). A file that passes is stored as it came, under the type's name, with the Drive
+ * previews of a picture and nothing else computed.
  *
  * **Image types** (DMS-IMAGE-OUT-001, image-tool-bauplan §8): a still JPEG, PNG or WebP that gets a
  * type (a profile with `format`) is probed BEFORE anything is stored (above the pixel limit, or
@@ -164,6 +169,9 @@ final class SaveService
         if ($rule->list !== null) {
             $copy = $this->tempCopy($bytes);
             try {
+                if (($passed = $this->passed($rule->list, $ext, $copy, $req->profile)) !== null) {
+                    return $this->storeBytes($bytes, $req->passedThrough($passed->mime), $ext, $passed->kind, null, null, $passed);
+                }
                 if ($rule->list->videoTypes !== [] && FolderTypeList::isVideoName($req->originalName)) {
                     return $this->saveSingleVideo($rule->list, new UploadedFile($req->originalName, $copy, strlen($bytes)), $req, null, false);
                 }
@@ -198,7 +206,7 @@ final class SaveService
     /**
      * @param array{type: ImageProfile, compute: bool, choice: ?ImageChoice}|null $typed
      */
-    private function storeBytes(string $bytes, SaveRequest $req, string $ext, DocumentKind $kind, ?ImageProfile $profile, ?array $typed): Document
+    private function storeBytes(string $bytes, SaveRequest $req, string $ext, DocumentKind $kind, ?ImageProfile $profile, ?array $typed, ?PassContent $passed = null): Document
     {
         $showOriginal = $this->showOriginalIn($profile, $req->showOriginal);
 
@@ -214,7 +222,7 @@ final class SaveService
         $doc->setChecksum(hash('sha256', $bytes));
         $doc->setSource($req->source);
         $doc->setShowOriginal($showOriginal);
-        $doc->setProfile($profile?->name); // the RESOLVED profile (auto or explicit)
+        $doc->setProfile($passed?->type->name ?? $profile?->name); // the RESOLVED profile (auto or explicit)
         $doc->setRetentionUntil($req->retentionUntil);
         $doc->setMeta($req->meta);
         // DMS rebuild (ADR-017 / R1): ownership, active gate, slug, image dimensions.
@@ -225,7 +233,7 @@ final class SaveService
             $req->displayName !== '' ? $req->displayName : $req->originalName,
             $doc->getFolderId(),
             $ext,
-            $profile?->isImageType() ?? false,
+            $passed !== null || ($profile?->isImageType() ?? false),
         ));
         if ($kind->hasImageVariants()) {
             $size = @getimagesizefromstring($bytes);
@@ -233,6 +241,9 @@ final class SaveService
                 $doc->setWidth($size[0] ?? null);
                 $doc->setHeight($size[1] ?? null);
             }
+        } elseif ($passed !== null) {
+            $doc->setWidth($passed->width);
+            $doc->setHeight($passed->height);
         }
         $doc->setCreatedBy($req->createdBy);
         $doc->setCreatedAt($now);
@@ -249,10 +260,10 @@ final class SaveService
         if ($kind->hasImageVariants()) {
             $orientation = $this->orientationOf($id, $ext, $req->mimeType);
             $turned      = $this->orientDimensions($doc, $orientation);
-            $doc->setTransparent($this->transparencyOf($id, $ext, $req->mimeType));
+            $doc->setTransparent($passed === null ? $this->transparencyOf($id, $ext, $req->mimeType) : null);
             $variants    = $typed !== null
                 ? $this->imageTypeVariants($doc, $bytes, $orientation, $typed, $req->createdBy)
-                : $this->generateVariants($id, $ext, $bytes, $this->legacySpecs($profile, $showOriginal), $orientation);
+                : $this->generateVariants($id, $ext, $bytes, $passed !== null ? $this->adminPreviewSpecs() : $this->legacySpecs($profile, $showOriginal), $orientation);
             if ($variants !== [] || $turned || $typed !== null || $doc->getTransparent() !== null) {
                 $doc->setVariants($variants);
                 $doc->setUpdatedAt(gmdate('c'));
@@ -260,7 +271,7 @@ final class SaveService
                 $this->em->flush();
             }
         } else {
-            $this->addPoster($doc, $kind, $req, $profile, $showOriginal);
+            $this->addPoster($doc, $kind, $req, $profile, $showOriginal, $passed);
         }
 
         ActivityLog::document($req->source === 'generated' ? ActivityEvent::DOCUMENT_GENERATED : ActivityEvent::DOCUMENT_UPLOADED, (int) $id, $req->folderId);
@@ -288,6 +299,9 @@ final class SaveService
         $ext  = strtolower(pathinfo($req->originalName, PATHINFO_EXTENSION));
         $rule = $this->folderRules()->of($req->folderId);
         if ($rule->list !== null) {
+            if (($passed = $this->passed($rule->list, $ext, $file->tmpPath, $req->profile)) !== null) {
+                return $this->storeUpload($file, $req->passedThrough($passed->mime), $checksum, $isHttpUpload, $ext, $passed->kind, null, null, $passed);
+            }
             if ($rule->list->videoTypes !== [] && FolderTypeList::isVideoName($req->originalName)) {
                 return $this->saveSingleVideo($rule->list, $file, $req, $checksum, $isHttpUpload);
             }
@@ -315,7 +329,7 @@ final class SaveService
     /**
      * @param array{type: ImageProfile, compute: bool, choice: ?ImageChoice}|null $typed
      */
-    private function storeUpload(UploadedFile $file, SaveRequest $req, ?string $checksum, bool $isHttpUpload, string $ext, DocumentKind $kind, ?ImageProfile $profile, ?array $typed): Document
+    private function storeUpload(UploadedFile $file, SaveRequest $req, ?string $checksum, bool $isHttpUpload, string $ext, DocumentKind $kind, ?ImageProfile $profile, ?array $typed, ?PassContent $passed = null): Document
     {
         // Checksum + image dimensions MUST be read before the move (the temp path is gone
         // after it). `sha256()` streams the file; `imageSize()` reads only the header.
@@ -337,7 +351,7 @@ final class SaveService
         $doc->setChecksum($sum);
         $doc->setSource($req->source);
         $doc->setShowOriginal($showOriginal);
-        $doc->setProfile($profile?->name); // the RESOLVED profile (auto or explicit)
+        $doc->setProfile($passed?->type->name ?? $profile?->name); // the RESOLVED profile (auto or explicit)
         $doc->setRetentionUntil($req->retentionUntil);
         $doc->setMeta($req->copyOf === null ? $req->meta : ['copiedFrom' => (int) $req->copyOf->getId()] + $req->meta);
         if ($req->copyOf !== null) {
@@ -351,7 +365,7 @@ final class SaveService
             $req->displayName !== '' ? $req->displayName : $req->originalName,
             $doc->getFolderId(),
             $ext,
-            $profile?->isImageType() ?? false,
+            $passed !== null || ($profile?->isImageType() ?? false),
         ));
         if ($kind->hasImageVariants()) {
             $dim = $file->imageSize();
@@ -359,6 +373,9 @@ final class SaveService
                 $doc->setWidth($dim[0]);
                 $doc->setHeight($dim[1]);
             }
+        } elseif ($passed !== null) {
+            $doc->setWidth($passed->width);
+            $doc->setHeight($passed->height);
         }
         $doc->setCreatedBy($req->createdBy);
         $doc->setCreatedAt($now);
@@ -378,10 +395,10 @@ final class SaveService
             // to display orientation; the dimensions follow.
             $orientation = $this->orientationOf($id, $ext, $req->mimeType);
             $turned      = $this->orientDimensions($doc, $orientation);
-            $doc->setTransparent($this->transparencyOf($id, $ext, $req->mimeType));
+            $doc->setTransparent($passed === null ? $this->transparencyOf($id, $ext, $req->mimeType) : null);
             $variants    = $typed !== null
                 ? $this->imageTypeVariants($doc, null, $orientation, $typed, $req->createdBy)
-                : $this->variantsFromStoredOriginal($id, $ext, $this->legacySpecs($profile, $showOriginal), $orientation);
+                : $this->variantsFromStoredOriginal($id, $ext, $passed !== null ? $this->adminPreviewSpecs() : $this->legacySpecs($profile, $showOriginal), $orientation);
             if ($variants !== [] || $turned || $typed !== null || $doc->getTransparent() !== null) {
                 $doc->setVariants($variants);
                 $doc->setUpdatedAt(gmdate('c'));
@@ -389,7 +406,7 @@ final class SaveService
                 $this->em->flush();
             }
         } else {
-            $this->addPoster($doc, $kind, $req, $profile, $showOriginal);
+            $this->addPoster($doc, $kind, $req, $profile, $showOriginal, $passed);
         }
 
         if ($req->copyOf !== null) {
@@ -419,10 +436,16 @@ final class SaveService
         $ext  = $doc->getExt();
         $rule = $this->folderRules()->of($doc->getFolderId());
         if ($rule->list !== null) {
+            if (($passed = $this->passed($rule->list, $ext, $file->tmpPath, $req->profile, $doc->getProfile())) !== null) {
+                return $this->replaceUpload($doc, $file, $req->passedThrough($passed->mime), $checksum, $isHttpUpload, $ext, $passed->kind, null, null, $passed);
+            }
             $type = $this->listedImageType($rule->list, $req, $file->tmpPath, $doc->getProfile());
 
             return $this->typed($file->tmpPath, $type, $req->imageChoice ?? $this->storedChoice($doc), $req->adjustEach,
                 fn (?array $typed): Document => $this->replaceUpload($doc, $file, $req, $checksum, $isHttpUpload, $ext, DocumentKind::Image, $type, $typed));
+        }
+        if (($passed = $this->passedAgain($doc, $rule, $file->tmpPath, $req->profile)) !== null) {
+            return $this->replaceUpload($doc, $file, $req->passedThrough($passed->mime), $checksum, $isHttpUpload, $ext, $passed->kind, null, null, $passed);
         }
 
         $kind = $this->types->kindFor($req->mimeType, $ext);
@@ -442,7 +465,7 @@ final class SaveService
     /**
      * @param array{type: ImageProfile, compute: bool, choice: ?ImageChoice}|null $typed
      */
-    private function replaceUpload(Document $doc, UploadedFile $file, SaveRequest $req, ?string $checksum, bool $isHttpUpload, string $ext, DocumentKind $kind, ?ImageProfile $profile, ?array $typed): Document
+    private function replaceUpload(Document $doc, UploadedFile $file, SaveRequest $req, ?string $checksum, bool $isHttpUpload, string $ext, DocumentKind $kind, ?ImageProfile $profile, ?array $typed, ?PassContent $passed = null): Document
     {
         $sum = $checksum ?? $file->sha256();
         if ($sum === null) {
@@ -465,7 +488,7 @@ final class SaveService
         $this->blob->putFile($id, BlobStorage::ORIGINAL, $ext, $file->tmpPath, $isHttpUpload);
 
         $variants = [];
-        $doc->setTransparent($kind->hasImageVariants() ? $this->transparencyOf($id, $ext, $req->mimeType) : null);
+        $doc->setTransparent($kind->hasImageVariants() && $passed === null ? $this->transparencyOf($id, $ext, $req->mimeType) : null);
         if ($kind->hasImageVariants()) {
             $orientation = $this->orientationOf($id, $ext, $req->mimeType);
             if ($w !== null && $h !== null) {
@@ -477,15 +500,20 @@ final class SaveService
                 $doc->setProfile($typed['type']->name);
                 $variants = $this->imageTypeVariants($doc, null, $orientation, $typed, $req->createdBy);
             } else {
-                $variants = $this->variantsFromStoredOriginal($id, $ext, $this->legacySpecs($profile, $showOriginal), $orientation);
+                $variants = $this->variantsFromStoredOriginal($id, $ext, $passed !== null ? $this->adminPreviewSpecs() : $this->legacySpecs($profile, $showOriginal), $orientation);
                 $this->dropImageRecordIn($doc, $profile);
             }
         } else {
             // The old poster went with the blobs: it showed the old video.
             [$variants, $w, $h] = $this->posterVariants($id, $kind, $req, $profile, $showOriginal);
+            [$w, $h] = $passed !== null ? [$passed->width, $passed->height] : [$w, $h];
         }
 
         $this->endKept($doc, $profile, $typed !== null);
+        if ($typed === null && $passed === null) {
+            $this->endUnknownName($doc, $profile);
+        }
+        $this->recordPassed($doc, $passed);
         $doc->setMimeType($req->mimeType);
         $doc->setKind($kind->value);
         $doc->setSizeBytes($file->size);
@@ -531,13 +559,17 @@ final class SaveService
         ];
     }
 
-    /** {@see posterVariants()} for a NEW document, whose record is already flushed (its id is the blob key). */
-    private function addPoster(Document $doc, DocumentKind $kind, SaveRequest $req, ?ImageProfile $profile, bool $showOriginal): void
+    /**
+     * {@see posterVariants()} for a NEW document, whose record is already flushed (its id is the blob key).
+     * A film that passed through keeps its own size: the poster is a preview, no measure of it.
+     */
+    private function addPoster(Document $doc, DocumentKind $kind, SaveRequest $req, ?ImageProfile $profile, bool $showOriginal, ?PassContent $passed): void
     {
         [$variants, $w, $h] = $this->posterVariants((int) $doc->getId(), $kind, $req, $profile, $showOriginal);
         if ($w === null) {
             return;
         }
+        [$w, $h] = $passed !== null ? [$passed->width, $passed->height] : [$w, $h];
         $doc->setWidth($w);
         $doc->setHeight($h);
         $doc->setVariants($variants);
@@ -592,6 +624,9 @@ final class SaveService
         if ($rule->list !== null) {
             $copy = $this->tempCopy($bytes);
             try {
+                if (($passed = $this->passed($rule->list, $ext, $copy, $req->profile, $doc->getProfile())) !== null) {
+                    return $this->replaceBytes($doc, $bytes, $req->passedThrough($passed->mime), $ext, $passed->kind, null, null, $passed);
+                }
                 $type = $this->listedImageType($rule->list, $req, $copy, $doc->getProfile());
 
                 return $this->typed($copy, $type, $req->imageChoice ?? $this->storedChoice($doc), $req->adjustEach,
@@ -599,6 +634,16 @@ final class SaveService
             } finally {
                 @unlink($copy);
             }
+        }
+        if ($rule->passTypeOf($doc) !== null) {
+            $copy = $this->tempCopy($bytes);
+            try {
+                $passed = $this->passedAgain($doc, $rule, $copy, $req->profile);
+            } finally {
+                @unlink($copy);
+            }
+
+            return $this->replaceBytes($doc, $bytes, $req->passedThrough($passed->mime), $ext, $passed->kind, null, null, $passed);
         }
 
         $kind = $this->types->kindFor($req->mimeType, $ext);
@@ -623,7 +668,7 @@ final class SaveService
     /**
      * @param array{type: ImageProfile, compute: bool, choice: ?ImageChoice}|null $typed
      */
-    private function replaceBytes(Document $doc, string $bytes, SaveRequest $req, string $ext, DocumentKind $kind, ?ImageProfile $profile, ?array $typed): Document
+    private function replaceBytes(Document $doc, string $bytes, SaveRequest $req, string $ext, DocumentKind $kind, ?ImageProfile $profile, ?array $typed, ?PassContent $passed = null): Document
     {
         $id           = (int) $doc->getId();
         $showOriginal = $this->showOriginalIn($profile, $req->showOriginal);
@@ -636,7 +681,7 @@ final class SaveService
         $doc->setWidth(null);
         $doc->setHeight(null);
         $variants = [];
-        $doc->setTransparent($kind->hasImageVariants() ? $this->transparencyOf($id, $ext, $req->mimeType) : null);
+        $doc->setTransparent($kind->hasImageVariants() && $passed === null ? $this->transparencyOf($id, $ext, $req->mimeType) : null);
         if ($kind->hasImageVariants()) {
             $orientation = $this->orientationOf($id, $ext, $req->mimeType);
             $size        = @getimagesizefromstring($bytes);
@@ -649,16 +694,20 @@ final class SaveService
                 $doc->setProfile($typed['type']->name);
                 $variants = $this->imageTypeVariants($doc, $bytes, $orientation, $typed, $req->createdBy);
             } else {
-                $variants = $this->generateVariants($id, $ext, $bytes, $this->legacySpecs($profile, $showOriginal), $orientation);
+                $variants = $this->generateVariants($id, $ext, $bytes, $passed !== null ? $this->adminPreviewSpecs() : $this->legacySpecs($profile, $showOriginal), $orientation);
                 $this->dropImageRecordIn($doc, $profile);
             }
         } else {
             [$variants, $w, $h] = $this->posterVariants($id, $kind, $req, $profile, $showOriginal);
-            $doc->setWidth($w);
-            $doc->setHeight($h);
+            $doc->setWidth($passed !== null ? $passed->width : $w);
+            $doc->setHeight($passed !== null ? $passed->height : $h);
         }
 
         $this->endKept($doc, $profile, $typed !== null);
+        if ($typed === null && $passed === null) {
+            $this->endUnknownName($doc, $profile);
+        }
+        $this->recordPassed($doc, $passed);
         $doc->setMimeType($req->mimeType);
         $doc->setKind($kind->value);
         $doc->setSizeBytes(strlen($bytes));
@@ -768,6 +817,9 @@ final class SaveService
             return $result(self::REBUILD_KEPT, [], 'taken over as it is: computed when a person chooses or adjusts it');
         }
         $rule = $this->folderRules()->of($doc->getFolderId());
+        if ($rule->passTypeOf($doc) !== null) {
+            return $result(self::REBUILD_SKIPPED, [], 'passed through: nothing to compute');
+        }
         if ($rule->list !== null && $rule->list->imageTypes === []) {
             // It lay there before the list came: it keeps its sizes, no image type applies there and
             // the Drive ladder would take them away.
@@ -1076,8 +1128,9 @@ final class SaveService
      */
     private function listedImageType(FolderTypeList $list, SaveRequest $req, string $path, ?string $own = null): ImageProfile
     {
-        $kind = $list->takes($req->originalName, $req->mimeType) && !FolderTypeList::isVideoName($req->originalName)
-            ? $this->types->kindFor($req->mimeType, strtolower(pathinfo($req->originalName, PATHINFO_EXTENSION)))
+        $ext  = strtolower(pathinfo($req->originalName, PATHINFO_EXTENSION));
+        $kind = $list->imageTypes !== [] && !FolderTypeList::isVideoName($req->originalName) && ImageTypeRenderer::isEligibleMime($req->mimeType)
+            ? $this->types->kindFor($req->mimeType, $ext)
             : null;
         $size = $kind === DocumentKind::Image && $this->inspect($path, refuse: true) !== null ? $this->displaySize($path, $req->mimeType) : null;
         $type = $size === null ? null : match (true) {
@@ -1086,7 +1139,114 @@ final class SaveService
             default                                      => $list->imageTypeFor(...$size),
         };
 
-        return $type ?? throw new \RuntimeException($list->refusal());
+        // The one file a pass-through type names that ends here and is no still JPEG, PNG or WebP.
+        $still = $ext === 'gif' && $kind === null && $list->passTypeNaming($ext) !== null;
+
+        return $type ?? throw new \RuntimeException($list->refusal($still ? 'Ein GIF ohne Bewegung geht hier nicht durch: bitte als JPG, PNG oder WebP hochladen.' : ''));
+    }
+
+    /**
+     * What a file is that a pass-through type of the list takes unchanged ({@see FolderTypeList::passTypeFor()}),
+     * or null = the image and video types judge it. Read from the content, before anything is stored.
+     *
+     * @param string      $ext   the extension it is stored under
+     * @param string|null $asked the type trusted code names; another one is refused
+     * @param string|null $own   the type of the entry it replaces: while the list has it the entry keeps it,
+     *                           and the new file must be one that this type takes
+     * @throws \RuntimeException it is not taken, with what the folder takes and why
+     */
+    private function passed(FolderTypeList $list, string $ext, string $path, ?string $asked = null, ?string $own = null): ?PassContent
+    {
+        if ($list->passTypes === []) {
+            return null;
+        }
+        $type = $list->passTypeFor($ext, static fn (): bool => PassContent::isStill($path));
+        if ($own !== null && $list->has($own) && (isset($list->passTypes[$own]) ? $own : null) !== $type?->name) {
+            throw new \RuntimeException($list->refusal('Der Eintrag behält seinen Typ, und dieser nimmt die neue Datei nicht.'));
+        }
+        if ($type === null) {
+            return null;
+        }
+        if ($asked !== null && $asked !== $type->name) {
+            throw new \RuntimeException($list->refusal());
+        }
+        try {
+            return PassContent::read($type, $ext, $path, $this->types);
+        } catch (\RuntimeException $e) {
+            throw new \RuntimeException($list->refusal($e->getMessage()), 0, $e);
+        }
+    }
+
+    /**
+     * The new file of an entry that was passed through, in a folder WITHOUT a list: the type it came with
+     * judges it, or null = it was not passed through. An entry never carries a type that has not read its bytes.
+     *
+     * @param string|null $asked the type trusted code names; another one is refused
+     * @throws \RuntimeException the type does not take the file, with its reason
+     */
+    private function passedAgain(Document $doc, FolderRule $rule, string $path, ?string $asked): ?PassContent
+    {
+        $type = $rule->passTypeOf($doc);
+        if ($type === null) {
+            return null;
+        }
+        $refusal = "Der Eintrag behält seinen Typ «{$type->label()}», und dieser nimmt die neue Datei nicht.";
+        if (!$type->names($doc->getExt()) || ($asked !== null && $asked !== $type->name)) {
+            throw new \RuntimeException($refusal);
+        }
+        try {
+            return PassContent::read($type, $doc->getExt(), $path, $this->types);
+        } catch (\RuntimeException $e) {
+            throw new \RuntimeException("{$refusal} {$e->getMessage()}", 0, $e);
+        }
+    }
+
+    /**
+     * New bytes that no type judged: a recorded name the partition does not know as an image profile goes. It
+     * may be a pass-through type of another partition, or of a config that had it before and has it again later.
+     */
+    private function endUnknownName(Document $doc, ?ImageProfile $profile): void
+    {
+        $ident = $this->folderRules()->of($doc->getFolderId())->ident;
+        $name  = $doc->getProfile();
+        if ($name !== null && $doc->getImage() === [] && ($ident === null || !$this->profiles->has($ident, $name))) {
+            $doc->setProfile($profile?->name);
+        }
+    }
+
+    /** The record of a stored file that passed through: what it was read as, its type, and nothing computed. */
+    private function recordPassed(Document $doc, ?PassContent $passed): void
+    {
+        if ($passed !== null) {
+            $doc->setProfile($passed->type->name);
+            $doc->setImage([]);
+            $doc->setMimeType($passed->mime);
+            $doc->setKind($passed->kind->value);
+            $doc->setWidth($passed->width ?? $doc->getWidth());
+            $doc->setHeight($passed->height ?? $doc->getHeight());
+        }
+    }
+
+    /**
+     * Whether a stored document passes through in a folder, judged on its file as an upload there; its record
+     * then names the type. Only the fields are set, no byte changes and nothing is written: the caller persists.
+     *
+     * @return bool false = the image and video types judge it, or the folder has no list
+     * @throws \RuntimeException the list's pass-through type does not take the file
+     */
+    public function passInto(Document $doc, int $folderId): bool
+    {
+        $passed = $this->passedIn($doc, $this->folderRules()->of($folderId)->list);
+        $this->recordPassed($doc, $passed);
+
+        return $passed !== null;
+    }
+
+    private function passedIn(Document $doc, ?FolderTypeList $list): ?PassContent
+    {
+        $path = $list !== null && !$doc->isDisplayVideo() ? $this->blob->path((int) $doc->getId(), BlobStorage::ORIGINAL, $doc->getExt()) : null;
+
+        return $path === null ? null : $this->passed($list, $doc->getExt(), $path);
     }
 
     /**
@@ -1111,8 +1271,8 @@ final class SaveService
     /**
      * Why a stored document may not move into a folder, or null (folder-key-bauplan §3.3). A folder
      * without a list takes everything. With one: a display video whose type the list has (the server
-     * converts none), and every still picture when it has image types — a type the list does not have
-     * is computed anew as the one the picture's shape speaks for.
+     * converts none), what one of its pass-through types takes, and every still picture when it has
+     * image types — a type the list does not have is computed anew as the one the picture's shape speaks for.
      */
     public function moveRefusal(Document $doc, int $folderId): ?string
     {
@@ -1122,6 +1282,17 @@ final class SaveService
         }
         if ($doc->isDisplayVideo()) {
             return $rule->videoTypeFor($doc) !== null ? null : $rule->list->refusal();
+        }
+        try {
+            if ($this->passedIn($doc, $rule->list) !== null) {
+                return null;
+            }
+        } catch (\RuntimeException $e) {
+            return $e->getMessage();
+        }
+        if ($rule->passTypeOf($doc) !== null) {
+            $doc = clone $doc; // it passed where it lies; here the image types judge it by its shape
+            $doc->setProfile(null);
         }
         $path = $rule->imageProfileFor($doc) !== null ? $this->blob->path((int) $doc->getId(), BlobStorage::ORIGINAL, $doc->getExt()) : null;
 
@@ -1913,7 +2084,10 @@ final class SaveService
      */
     public function recordTransparency(Document $doc): bool
     {
-        $transparent = $doc->getTransparent() === null ? $this->transparencyOf((int) $doc->getId(), $doc->getExt(), $doc->getMimeType()) : null;
+        if ($doc->getTransparent() !== null || $this->folderRules()->of($doc->getFolderId())->passTypeOf($doc) !== null) {
+            return false; // known, or passed through: nothing is recorded for it
+        }
+        $transparent = $this->transparencyOf((int) $doc->getId(), $doc->getExt(), $doc->getMimeType());
         if ($transparent === null) {
             return false;
         }

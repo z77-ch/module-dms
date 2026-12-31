@@ -6,7 +6,8 @@
  *
  *   - `line`    what the target folder takes, a line per kind: «Bildtyp: Kachel · 1100 × 1600 · WebP»,
  *               with several «Bildtypen: …, …» (`data-dms-image-type-hint`, its text in
- *               `data-dms-image-type-text`), and «Videotyp: …» (`data-dms-video-type-hint` / `-text`);
+ *               `data-dms-image-type-text`), «Videotyp: …» (`data-dms-video-type-hint` / `-text`) and
+ *               «Unverändert: Animation · GIF · bis 3 MB» (`data-dms-pass-type-hint` / `-text`);
  *   - `switch`  «Bilder einzeln anpassen» — `adjust_each` → `SaveRequest::adjustEach`, opens
  *               «Bild anpassen» for the run's pictures; `data-upload-image-adjust` tells the upload
  *               component that a transparent picture into a JPG type may go (the person then picks
@@ -22,11 +23,13 @@
  * @var string                   $part       'line' | 'switch'
  * @var string|list<string>|null $typeLine   the line(s) of the target's image types, null / [] = none
  * @var list<string>             $videoLine  the lines of its video types (part `line` only)
+ * @var list<string>             $passLine   the lines of its pass-through types (part `line` only)
  * @var bool                     $live       render hidden without a type (a target the person changes)
  */
 $lines  = static fn (mixed $value): array => array_values(array_filter((array) $value, static fn (mixed $l): bool => is_string($l) && $l !== ''));
 $images = $lines($typeLine ?? null);
 $videos = $lines($videoLine ?? null);
+$passes = $lines($passLine ?? null);
 $live   = !empty($live);
 ?>
 <?php if (($part ?? '') === 'line' && ($images !== [] || $live)): ?>
@@ -34,6 +37,9 @@ $live   = !empty($live);
 <?php endif; ?>
 <?php if (($part ?? '') === 'line' && ($videos !== [] || $live)): ?>
 <p class="be-form__hint" data-dms-video-type-hint<?= $videos === [] ? ' hidden' : '' ?>><?= count($videos) > 1 ? 'Videotypen' : 'Videotyp' ?>: <span data-dms-video-type-text><?= e(implode(', ', $videos)) ?></span></p>
+<?php endif; ?>
+<?php if (($part ?? '') === 'line' && ($passes !== [] || $live)): ?>
+<p class="be-form__hint" data-dms-pass-type-hint<?= $passes === [] ? ' hidden' : '' ?>>Unverändert: <span data-dms-pass-type-text><?= e(implode(', ', $passes)) ?></span></p>
 <?php endif; ?>
 <?php if (($part ?? '') === 'switch' && ($images !== [] || $live)): ?>
 <div class="be-form__field" data-z77-field-wrapper data-dms-upload-adjust<?= $images === [] ? ' hidden' : '' ?>>

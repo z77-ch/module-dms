@@ -227,7 +227,7 @@ final class UploadService
             throw new \RuntimeException('Ein versiegeltes Bild lässt sich nicht übernehmen.');
         }
         $rule = $this->saveService->folderRules()->of($targetFolderId);
-        if (!self::isCopySource($source, $rule->list) || !$docs->isActiveChain($source)) {
+        if (!self::isCopySource($source, $rule->list) || $docs->passTypeOf($source) !== null || !$docs->isActiveChain($source)) {
             throw new \RuntimeException($rule->list !== null
                 ? 'Dieses Bild passt nicht in diesen Ordner: Es ist zu klein, hat Transparenz oder ist kein JPG, PNG oder WebP.'
                 : 'Dieses Bild lässt sich nicht übernehmen: Es ist inaktiv oder kein JPG, PNG oder WebP.');

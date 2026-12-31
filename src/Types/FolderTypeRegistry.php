@@ -5,15 +5,18 @@ namespace Z77\Module\Dms\Types;
 use Z77\Core\DI;
 use Z77\Module\Dms\Images\ImageProfile;
 use Z77\Module\Dms\Images\ImageProfileRegistry;
+use Z77\Module\Dms\Passes\PassType;
+use Z77\Module\Dms\Passes\PassTypeRegistry;
+use Z77\Module\Dms\Videos\VideoSet;
 use Z77\Module\Dms\Videos\VideoType;
 use Z77\Module\Dms\Videos\VideoTypeRegistry;
 
 /**
- * Which image and video types a folder allows — the folder is the key (DMS-FOLDER-KEY-001,
+ * Which image, video and pass-through types a folder allows — the folder is the key (DMS-FOLDER-KEY-001,
  * folder-key-bauplan §2): `partitionIdent => folder path => list of type names` from the DMS
  * `App/Config/folderTypesConfig.inc.php`, which the PROJECT provides through the override tree (the
  * framework ships none; a missing file = no folder has a list). The file holds names only; what a
- * type IS stands in `imageProfilesConfig` or `videoTypesConfig` of the same partition.
+ * type IS stands in `imageProfilesConfig`, `videoTypesConfig` or `passTypesConfig` of the same partition.
  *
  * A path is the folder's slug path below its partition, segments joined by `/`; the segment `*`
  * stands for exactly one folder level.
@@ -33,8 +36,9 @@ final class FolderTypeRegistry
      * @param ImageProfileRegistry|null $images the image types the names are looked up in; null = read
      *                                          from the project when there is an entry
      * @param VideoTypeRegistry|null    $videos the video types, likewise
+     * @param PassTypeRegistry|null     $passes the pass-through types, likewise
      */
-    public static function fromConfig(?ImageProfileRegistry $images = null, ?VideoTypeRegistry $videos = null): self
+    public static function fromConfig(?ImageProfileRegistry $images = null, ?VideoTypeRegistry $videos = null, ?PassTypeRegistry $passes = null): self
     {
         $config = DI::getConfigManager()->getArrayConfig(
             configName: 'App/Config/folderTypesConfig',
@@ -57,6 +61,7 @@ final class FolderTypeRegistry
                 }
                 $images ??= ImageProfileRegistry::fromConfig();
                 $videos ??= VideoTypeRegistry::fromConfig($images);
+                $passes ??= PassTypeRegistry::fromConfig($images, $videos);
 
                 $types = [];
                 foreach ($names as $name) {
@@ -66,8 +71,9 @@ final class FolderTypeRegistry
                     if (isset($types[$name])) {
                         throw new \InvalidArgumentException("{$where}: '{$name}' is named twice.");
                     }
-                    $types[$name] = self::type($images, $videos, $partitionIdent, $name, $where);
+                    $types[$name] = self::type($images, $videos, $passes, $partitionIdent, $name, $where);
                 }
+                self::assertOneWay($types, $where);
                 $byPartition[$partitionIdent][$path] = new FolderTypeList($path, array_values($types));
             }
         }
@@ -144,13 +150,45 @@ final class FolderTypeRegistry
         }
     }
 
+    /**
+     * A file has one way into a folder: a list whose pass-through type names what another of its types
+     * judges is an error here and not a silent precedence — the config says at the first request which
+     * holds, not an editor's refused upload.
+     *
+     * @param array<string, ImageProfile|VideoType|PassType> $types
+     */
+    private static function assertOneWay(array $types, string $where): void
+    {
+        $image = $video = null;
+        foreach ($types as $name => $type) {
+            $image ??= $type instanceof ImageProfile ? $name : null;
+            $video ??= $type instanceof VideoType ? $name : null;
+        }
+        $taken = [];
+        foreach ($types as $name => $type) {
+            foreach ($type instanceof PassType ? $type->kinds : [] as $kind) {
+                if ($kind === VideoSet::EXT && $video !== null) {
+                    throw new \InvalidArgumentException("{$where}: '{$name}' takes mp4, and the list has the video type '{$video}': an MP4 in this folder is always judged by the video type. Name a pass-through type without 'mp4' here.");
+                }
+                if (in_array($kind, PassType::STILL, true) && $image !== null) {
+                    throw new \InvalidArgumentException("{$where}: '{$name}' takes {$kind}, and the list has the image type '{$image}': a still picture in this folder always becomes an image type. Name a pass-through type without '{$kind}' here.");
+                }
+                if (isset($taken[$kind])) {
+                    throw new \InvalidArgumentException("{$where}: '{$taken[$kind]}' and '{$name}' both take {$kind} — one of them.");
+                }
+                $taken[$kind] = $name;
+            }
+        }
+    }
+
     private static function type(
         ImageProfileRegistry $images,
         VideoTypeRegistry $videos,
+        PassTypeRegistry $passes,
         string $partitionIdent,
         string $name,
         string $where,
-    ): ImageProfile|VideoType {
+    ): ImageProfile|VideoType|PassType {
         if (in_array($name, [ImageProfileRegistry::ADMIN, ImageProfileRegistry::DEFAULT], true)) {
             throw new \InvalidArgumentException("{$where}: '{$name}' is a reserved profile name and cannot be assigned to a folder.");
         }
@@ -159,11 +197,15 @@ final class FolderTypeRegistry
         if ($image !== null && $video !== null) {
             throw new \InvalidArgumentException("{$where}: '{$name}' is defined twice in this partition, in imageProfilesConfig and in videoTypesConfig.");
         }
+        $pass = $passes->get($partitionIdent, $name);
+        if ($pass !== null) {
+            return $pass; // unique across the three files (PassTypeRegistry)
+        }
         if ($video !== null) {
             return $video;
         }
         if ($image === null) {
-            throw new \InvalidArgumentException("{$where}: '{$name}' is neither an image type (imageProfilesConfig) nor a video type (videoTypesConfig) of this partition.");
+            throw new \InvalidArgumentException("{$where}: '{$name}' is neither an image type (imageProfilesConfig) nor a video type (videoTypesConfig) nor a pass-through type (passTypesConfig) of this partition.");
         }
         if (!$image->isImageType()) {
             throw new \InvalidArgumentException("{$where}: '{$name}' is an image profile without 'format' — only an image type can be assigned here.");

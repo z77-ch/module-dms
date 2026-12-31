@@ -49,10 +49,14 @@ final class MediaSrcset
      *
      * @return list<array{url: string, w: int, h: int}>|null
      *         null = an image-type document without all of its sizes (render nothing);
-     *         [] = a legacy image without measured sizes (an SVG): the caller shows the original alone
+     *         [] = a legacy image without measured sizes (an SVG), or one that was passed through
+     *         (DMS-PASS-TYPE-001): the caller shows the original alone
      */
     public function candidates(Document $doc): ?array
     {
+        if ($this->docs->passTypeOf($doc) !== null) {
+            return []; // passed through: shown as it is, its previews are stills for the Drive
+        }
         $type = $this->imageTypeOf($doc);
 
         return $type !== null ? $this->typeCandidates($doc, $type) : $this->legacyCandidates($doc);
@@ -64,7 +68,8 @@ final class MediaSrcset
      * `/media` hands to anybody. `src` = the largest candidate (a browser without srcset gets
      * the sharpest one), `width`/`height` of it; `srcset` the `<url> <w>w` list; `alt` /
      * `caption` in the current request language ({@see DocumentService::textsOf()}).
-     * A legacy image without measured sizes (an SVG): `src` = the original, `srcset` = ''.
+     * A legacy image without measured sizes (an SVG): `src` = the original, `srcset` = ''. Null for a
+     * picture that was passed through: {@see \mediaFile()} answers for it.
      * Values are raw — the template `e()`-escapes every one.
      *
      * @return array{src: string, srcset: string, width: ?int, height: ?int, alt: string, caption: string}|null
@@ -72,7 +77,7 @@ final class MediaSrcset
     public function of(int|string $document): ?array
     {
         $doc = $this->docs->named($document);
-        if ($doc === null || $doc->getKind() !== DocumentKind::Image->value || !$this->docs->isPubliclyDelivered($doc)) {
+        if ($doc === null || $doc->getKind() !== DocumentKind::Image->value || !$this->docs->isPubliclyDelivered($doc) || $this->docs->passTypeOf($doc) !== null) {
             return null;
         }
         $candidates = $this->candidates($doc);

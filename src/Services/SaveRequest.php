@@ -48,4 +48,13 @@ final class SaveRequest
         // texts go along, `meta.copiedFrom` names it, the activity is `document.copied`.
         public readonly ?\Z77\Module\Dms\Entities\Document $copyOf = null,
     ) {}
+
+    /**
+     * The same request for a file that passes through unchanged (DMS-PASS-TYPE-001): the MIME its content
+     * proved, and nothing that belongs to a computed picture.
+     */
+    public function passedThrough(string $mime): self
+    {
+        return new self(...['mimeType' => $mime, 'profile' => null, 'showOriginal' => false, 'imageChoice' => null, 'adjustEach' => false] + get_object_vars($this));
+    }
 }

@@ -367,8 +367,8 @@
     /* ── image types: upload target, «Neu rechnen» (DMS-IMAGE-OUT-001 stage 5) ──
      *
      * Upload: a folder option carries the lines of every type the folder takes (`data-dms-image-type`,
-     * `data-dms-video-type`, JSON lists, server-built). A change of the target shows «Bildtyp: …» and
-     * «Videotyp: …», offers «Bilder einzeln anpassen» with an image type and «Originalbild unverändert
+     * `data-dms-video-type`, `data-dms-pass-type`, JSON lists, server-built). A change of the target shows
+     * «Bildtyp: …», «Videotyp: …» and «Unverändert: …», offers «Bilder einzeln anpassen» with an image type and «Originalbild unverändert
      * ausliefern» only without any type. Only the look follows: the server reads the folder's types
      * again for every file and ignores what does not apply (Rule 7).
      */
@@ -395,11 +395,13 @@
         var option = select.options[select.selectedIndex];
         var images = typeLines(option, 'image');
         var videos = typeLines(option, 'video');
-        var noAdjust = images.length === 0, noOrig = images.length + videos.length > 0;
+        var passes = typeLines(option, 'pass');
+        var noAdjust = images.length === 0, noOrig = images.length + videos.length + passes.length > 0;
         var adjust = form.querySelector('[data-dms-upload-adjust]');
         var orig   = form.querySelector('[data-dms-upload-original]');
         showTypeLines(form, 'image', 'Bildtyp', 'Bildtypen', images);
         showTypeLines(form, 'video', 'Videotyp', 'Videotypen', videos);
+        showTypeLines(form, 'pass', 'Unverändert', 'Unverändert', passes);
         if (adjust) adjust.hidden = noAdjust;
         if (orig) orig.hidden = noOrig;
         // A hidden switch sends nothing: the upload reads checked boxes only.

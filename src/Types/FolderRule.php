@@ -6,6 +6,8 @@ use Z77\Module\Dms\Entities\Document;
 use Z77\Module\Dms\Images\DocumentKind;
 use Z77\Module\Dms\Images\ImageProfile;
 use Z77\Module\Dms\Images\ImageTypeRenderer;
+use Z77\Module\Dms\Passes\PassType;
+use Z77\Module\Dms\Passes\PassTypeRegistry;
 use Z77\Module\Dms\Videos\VideoType;
 
 /**
@@ -20,23 +22,35 @@ final class FolderRule
      * @param string|null         $ident   the partition's `key ?? slug`; null = the folder has none
      * @param FolderTypeList|null $list    the types the folder allows; null = it has no list
      * @param ImageProfile|null   $profile of a folder without a list; always null beside a list
+     * @param PassTypeRegistry|null $passes the pass-through types of the installation; null = none
      */
     public function __construct(
         public readonly ?string $ident,
         public readonly ?FolderTypeList $list,
         public readonly ?ImageProfile $profile,
+        private readonly ?PassTypeRegistry $passes = null,
     ) {
+    }
+
+    /** What a stored document was passed through as ({@see PassTypeRegistry::of()}), whatever the list says now; null = it was not. */
+    public function passTypeOf(Document $doc): ?PassType
+    {
+        return $this->ident === null ? null : $this->passes?->of($this->ident, $doc);
     }
 
     /**
      * The profile a stored picture follows here. With a list: its own type while the list has it, else
      * the type its shape speaks for; null = the list takes no such file. Without: the folder's profile.
+     * One that was passed through has none anywhere: nothing is ever computed for it.
      *
      * @param array{0: int, 1: int}|null $size display size, where the caller read it from the file;
      *                                         null = the document's
      */
     public function imageProfileFor(Document $doc, ?array $size = null): ?ImageProfile
     {
+        if ($this->passTypeOf($doc) !== null) {
+            return null;
+        }
         if ($this->list === null) {
             return $this->profile;
         }

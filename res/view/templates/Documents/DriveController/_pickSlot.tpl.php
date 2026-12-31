@@ -28,6 +28,7 @@
  * @var array{name: string, up: list<string>, mode: string} $folder  tab «In diesem Ordner», as all below
  * @var list<string> $imageLine  «Kachel hoch · 1100 × 1600 · WebP», one per image type
  * @var list<string> $videoLine  one per video type
+ * @var list<string> $passLine   one per pass-through type
  * @var string|null $videoNote   the field holds a video: new films add to it, or why they cannot
  * @var array<string, mixed>|null $videoTransport  the `dms-chunk` config for films, null = the folder takes none
  * @var \Z77\Shared\Upload\UploadPolicy|null $uploadPolicy
@@ -80,7 +81,7 @@ $tab = static fn (string $text, string $href, bool $active): string => '<a class
         <input type="hidden" name="<?= e($name) ?>" value="<?= e((string) $value) ?>">
         <?php endforeach; ?>
         <div class="be-form__grid be-form__grid--single">
-            <?= $this->partial('partials/uploadImageType', ['part' => 'line', 'typeLine' => $imageLine, 'videoLine' => $videoLine], MediaField::NS) ?>
+            <?= $this->partial('partials/uploadImageType', ['part' => 'line', 'typeLine' => $imageLine, 'videoLine' => $videoLine, 'passLine' => $passLine], MediaField::NS) ?>
             <?php if ($videoNote !== null): ?>
             <p class="be-form__hint" data-dms-pick-video><?= e($videoNote) ?></p>
             <?php endif; ?>
